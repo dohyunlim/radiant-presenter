@@ -7292,7 +7292,7 @@ const VisualMediaCueThumb = React.memo(function VisualMediaCueThumb(props: {
           className="visual-cue-thumb-img"
           style={{
             background:
-              "linear-gradient(135deg, #171A24 0%, #232838 50%, #14161F 100%)",
+              "linear-gradient(135deg, #1E1E22 0%, #27272C 50%, #161619 100%)",
           }}
         />
       )}
@@ -22826,7 +22826,7 @@ function MainOperatorConsole({
           <div className="broadcast-brand-stack">
             <span className="broadcast-brand-title">RADIANT PRESENTER</span>
             <span className="broadcast-brand-subtitle">
-              통합 예배·영상 송출 콘솔 (v{appUpdateStatus.current_version || "0.2.1"})
+              통합 예배·영상 송출 콘솔 (v{appUpdateStatus.current_version || "0.2.2"})
             </span>
           </div>
         </div>
@@ -22864,7 +22864,7 @@ function MainOperatorConsole({
 
           <button
             type="button"
-            className={`broadcast-mode-btn conti-accent ${
+            className={`broadcast-mode-btn ${
               isContiModalOpen ? "is-active" : ""
             }`}
             onClick={() => {
@@ -22936,7 +22936,7 @@ function MainOperatorConsole({
                 ? updateProgress?.message || "업데이트 진행 중"
                 : updateCheckResult?.has_update
                   ? `새 버전 v${updateCheckResult.latest_version} 원클릭 업데이트 탭 열기`
-                  : `현재 버전 v${appUpdateStatus.current_version || "0.2.1"} · 프로그램 업데이트 탭 열기`
+                  : `현재 버전 v${appUpdateStatus.current_version || "0.2.2"} · 프로그램 업데이트 탭 열기`
             }
           >
             <StudioUpdateTabSvg size={13} />
@@ -23156,7 +23156,7 @@ function MainOperatorConsole({
                   <div className="update-onair-warning">
                     <StudioWarningSvg size={13} />
                     <span>
-                      현재 실시간 송출(ON AIR) 중입니다. 예배가 끝난 뒤 업데이트하는 것을 권장합니다.
+                      현재 실시간 송출 중입니다. 예배가 끝난 뒤 업데이트하는 것을 권장합니다.
                     </span>
                   </div>
                 )}
@@ -23838,7 +23838,7 @@ function MainOperatorConsole({
               <button
                 type="button"
                 className={`btn-pill ${
-                  projectModalMode === "save" ? "primary-indigo" : ""
+                  projectModalMode === "save" ? "is-neutral-active" : ""
                 }`}
                 style={{ height: "28px" }}
                 onClick={(e) => {
@@ -23853,7 +23853,7 @@ function MainOperatorConsole({
               <button
                 type="button"
                 className={`btn-pill ${
-                  projectModalMode === "load" ? "primary-indigo" : ""
+                  projectModalMode === "load" ? "is-neutral-active" : ""
                 }`}
                 style={{ height: "28px" }}
                 onClick={(e) => {
@@ -23946,7 +23946,7 @@ function MainOperatorConsole({
                 <div className="broadcast-stage-topbar-right">
                   <button
                     type="button"
-                    className="btn-pill sage-accent"
+                    className="btn-pill"
                     style={{ height: "25px", padding: "0 9px" }}
                     onClick={() => handleAddSingleSlide(activeDeck.id)}
                     title="현재 순서에 새 슬라이드를 추가하고 편집 창을 엽니다"
@@ -23978,7 +23978,7 @@ function MainOperatorConsole({
                     type="button"
                     className={`btn-pill ${
                       isEditingDeckMeta || autoAdvanceSec > 0
-                        ? "primary-indigo"
+                        ? "is-neutral-active"
                         : ""
                     }`}
                     style={{ height: "25px", padding: "0 9px" }}
@@ -24195,9 +24195,9 @@ function MainOperatorConsole({
                       <button
                         type="button"
                         className={`btn-pill ${
-                          isStyleDetailOpen ? "primary-indigo" : ""
+                          isStyleDetailOpen ? "is-neutral-active" : ""
                         }`}
-                        style={{ height: "26px", padding: "0 8px" }}
+                        style={{ height: "24px", padding: "0 8px" }}
                         onClick={() => setIsStyleDetailOpen((v) => !v)}
                         title="적용 범위 · 전환 효과 · 폰트 추가 · 배경 불투명도 · 세로 위치 · 가로 정렬 · 글자 색상 · 테두리 상세 설정"
                       >
@@ -24246,7 +24246,7 @@ function MainOperatorConsole({
                   </div>
 
                   <label
-                    className="btn-pill sage-accent"
+                    className="btn-pill"
                     style={{ height: "24px", padding: "0 8px", cursor: "pointer" }}
                     title="내 PC 폰트 파일(.ttf, .otf, .woff, .woff2) 추가"
                   >
@@ -24453,7 +24453,7 @@ function MainOperatorConsole({
 
               {/* Inline Video Order Creator Drawer */}
               {isVideoOrderPickerOpen && (
-                <div className="deck-edit-inline-bar" style={{ margin: "4px 14px", borderRadius: "8px", border: "1px solid var(--cue-amber-border)" }}>
+                <div className="deck-edit-inline-bar" style={{ borderBottom: "1px solid var(--border-warm)" }}>
                   <span
                     className="pro-cat-badge cat-video"
                     style={{ flexShrink: 0 }}
@@ -24462,7 +24462,7 @@ function MainOperatorConsole({
                   </span>
                   <button
                     type="button"
-                    className="btn-pill primary-indigo"
+                    className="btn-pill is-neutral-active"
                     style={{ height: "24px", padding: "0 10px" }}
                     onClick={() =>
                       handlePickLocalVideoFiles({ createVideoOrderAfter: true })
@@ -24494,7 +24494,7 @@ function MainOperatorConsole({
                       </select>
                       <button
                         type="button"
-                        className="btn-pill sage-accent"
+                        className="btn-pill"
                         style={{ height: "24px", padding: "0 9px" }}
                         onClick={() => {
                           const chosen = mediaBin.find(
@@ -24748,7 +24748,7 @@ function MainOperatorConsole({
 
               {/* Inline Active Order Title, Category & Background Editor */}
               {isEditingDeckMeta && (
-                <div className="deck-edit-inline-bar" style={{ margin: "4px 14px", borderRadius: "8px", border: "1px solid var(--accent-blue-border)" }}>
+                <div className="deck-edit-inline-bar" style={{ borderBottom: "1px solid var(--border-warm)" }}>
                   <span className="mono-tag" style={{ flexShrink: 0 }}>
                     순서 설정:
                   </span>
@@ -24876,7 +24876,7 @@ function MainOperatorConsole({
                   </button>
                   <button
                     type="button"
-                    className="btn-pill primary-indigo"
+                    className="btn-pill is-neutral-active"
                     style={{ marginLeft: "auto" }}
                     onClick={() => setIsEditingDeckMeta(false)}
                   >
@@ -24971,7 +24971,7 @@ function MainOperatorConsole({
                                     }`}
                                     title={
                                       isGroupActive && !isTextCleared
-                                        ? "현재 ON AIR 송출 중인 순서"
+                                        ? "현재 실시간 송출 중인 순서"
                                         : "대기 중인 순서"
                                     }
                                   />
@@ -25068,7 +25068,7 @@ function MainOperatorConsole({
 
                                   <button
                                     type="button"
-                                    className="mini-slot-btn primary"
+                                    className="mini-slot-btn"
                                     onClick={() =>
                                       handleAddSingleSlide(deckGroup.id)
                                     }
@@ -25285,7 +25285,7 @@ function MainOperatorConsole({
                                       </div>
                                     )}
 
-                                    {/* Card Header: Semantic Section Tag Pill + #Index on Left, ON AIR + Edit/Delete on Right */}
+                                    {/* 24px Top Strip Header: Section Tag + #Index on Left, Subtle Live Dot + Hover Edit/Delete on Right */}
                                     <div className="slide-card-header">
                                       <div className="slide-card-header-left">
                                         <span
@@ -25304,10 +25304,10 @@ function MainOperatorConsole({
                                         onClick={(e) => e.stopPropagation()}
                                       >
                                         {isLive && (
-                                          <span className="slide-live-pill">
-                                            <span className="on-air-red-dot is-active" />
-                                            <span>ON AIR</span>
-                                          </span>
+                                          <span
+                                            className="slide-live-dot"
+                                            title="현재 송출 중"
+                                          />
                                         )}
                                         <button
                                           type="button"
@@ -25461,51 +25461,46 @@ function MainOperatorConsole({
                                     )}
 
                                     {/* Clean Unobtrusive Card Footer ONLY when Per-Slide Overrides or Video Metadata Exist */}
-                                    <div
-                                      className="slide-card-footer"
-                                      style={
-                                        !isVideoCueCard &&
-                                        !slideCustomBg &&
-                                        !hasPerSlideCustomStyle
-                                          ? { minHeight: "2px", marginTop: 0 }
-                                          : undefined
-                                      }
-                                    >
-                                      {isVideoCueCard && effectiveSlideBg ? (
-                                        <span className="slide-bg-name-badge is-foreground-cue">
-                                          전면 유성 ·{" "}
-                                          {stripMediaFileExt(
-                                            effectiveSlideBg.name
-                                          )}
-                                        </span>
-                                      ) : (
-                                        <div
-                                          style={{
-                                            display: "flex",
-                                            alignItems: "center",
-                                            gap: "4px",
-                                            minWidth: 0,
-                                          }}
-                                        >
-                                          {slideCustomBg && (
-                                            <span
-                                              className="slide-bg-name-badge is-custom"
-                                              title={`개별 배경: ${slideCustomBg.name}`}
-                                            >
-                                              개별 배경 ·{" "}
-                                              {stripMediaFileExt(
-                                                slideCustomBg.name
-                                              )}
-                                            </span>
-                                          )}
-                                          {hasPerSlideCustomStyle && (
-                                            <span className="slide-bg-name-badge">
-                                              개별 스타일
-                                            </span>
-                                          )}
-                                        </div>
-                                      )}
-                                    </div>
+                                    {(isVideoCueCard ||
+                                      Boolean(slideCustomBg) ||
+                                      hasPerSlideCustomStyle) && (
+                                      <div className="slide-card-footer">
+                                        {isVideoCueCard && effectiveSlideBg ? (
+                                          <span className="slide-bg-name-badge is-foreground-cue">
+                                            전면 유성 ·{" "}
+                                            {stripMediaFileExt(
+                                              effectiveSlideBg.name
+                                            )}
+                                          </span>
+                                        ) : (
+                                          <div
+                                            style={{
+                                              display: "flex",
+                                              alignItems: "center",
+                                              gap: "4px",
+                                              minWidth: 0,
+                                            }}
+                                          >
+                                            {slideCustomBg && (
+                                              <span
+                                                className="slide-bg-name-badge is-custom"
+                                                title={`개별 배경: ${slideCustomBg.name}`}
+                                              >
+                                                개별 배경 ·{" "}
+                                                {stripMediaFileExt(
+                                                  slideCustomBg.name
+                                                )}
+                                              </span>
+                                            )}
+                                            {hasPerSlideCustomStyle && (
+                                              <span className="slide-bg-name-badge">
+                                                개별 스타일
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })}
@@ -25564,7 +25559,7 @@ function MainOperatorConsole({
                             </button>
                             <button
                               type="button"
-                              className="btn-pill primary-indigo"
+                              className="btn-pill next-order-live-btn"
                               style={{ height: "28px", padding: "0 11px" }}
                               onClick={() => {
                                 handleSelectDeck(nextOrderDeck);
@@ -25675,7 +25670,7 @@ function MainOperatorConsole({
                       <>
                         <button
                           type="button"
-                          className="btn-pill primary-indigo"
+                          className="btn-pill"
                           style={{
                             height: "24px",
                             padding: "0 9px",
@@ -25740,7 +25735,7 @@ function MainOperatorConsole({
                       <>
                         <button
                           type="button"
-                          className="btn-pill primary-indigo"
+                          className="btn-pill"
                           style={{
                             height: "24px",
                             padding: "0 9px",
@@ -25860,7 +25855,7 @@ function MainOperatorConsole({
                                   className="media-thumb-img"
                                   style={{
                                     background:
-                                      "linear-gradient(135deg, #152033 0%, #1E2E4A 50%, #0E1525 100%)",
+                                      "linear-gradient(135deg, #1E1E22 0%, #27272C 50%, #161619 100%)",
                                   }}
                                 />
                               )}
@@ -26179,25 +26174,19 @@ function MainOperatorConsole({
                         실시간 송출 모니터
                       </span>
                       <span
-                        className={`live-dot-badge ${
-                          isProgramOnAir ? "is-on-air" : ""
-                        }`}
+                        className="mono-tag"
+                        style={{
+                          fontSize: "10px",
+                          color: "var(--text-muted)",
+                          fontWeight: 700,
+                        }}
                       >
-                        <span
-                          className={`on-air-red-dot ${
-                            isProgramOnAir ? "is-active" : ""
-                          }`}
-                        />
-                        <span>
-                          {anyFullscreenOutput
-                            ? "ON AIR · 전체화면"
-                            : activePlaybackRole === "foreground" &&
-                                activeMediaKind === "video"
-                              ? "ON AIR · 영상"
-                              : !isTextCleared && currentLiveSlide
-                                ? "ON AIR"
-                                : "STANDBY"}
-                        </span>
+                        {anyFullscreenOutput
+                          ? "16:9 · 전체화면"
+                          : activePlaybackRole === "foreground" &&
+                              activeMediaKind === "video"
+                            ? "16:9 · 전면 영상"
+                            : "16:9 PGM"}
                       </span>
                     </div>
 
@@ -26211,13 +26200,7 @@ function MainOperatorConsole({
                       />
 
                       <div className="preview-top-hud-overlay">
-                        <span
-                          className={`preview-onair-corner-pill ${
-                            isProgramOnAir ? "" : "is-standby"
-                          }`}
-                        >
-                          {isProgramOnAir ? "ON AIR" : "STANDBY"}
-                        </span>
+                        <span />
                         <span
                           className="media-type-pill"
                           style={{
@@ -26603,7 +26586,7 @@ function MainOperatorConsole({
                       stageOverlay.isCountdownActive ||
                       stageOverlay.isNoticeActive ||
                       isStageOverlayBarOpen
-                        ? "is-live-active"
+                        ? "is-panel-open"
                         : ""
                     }`}
                     onClick={() => {
@@ -26690,10 +26673,10 @@ function MainOperatorConsole({
                     }}
                   >
                     <span
-                      className={`on-air-red-dot ${
+                      className={`conn-status-dot ${
                         outputChannels.some((c) => c.is_visible)
-                          ? "is-active"
-                          : ""
+                          ? ""
+                          : "is-offline"
                       }`}
                     />
                     <span>
@@ -26706,9 +26689,9 @@ function MainOperatorConsole({
                       alignItems: "center",
                       gap: "5px",
                       color: anyFullscreenOutput
-                        ? "var(--on-air-red)"
+                        ? "var(--broadcast-cyan)"
                         : outputChannels.some((c) => c.is_visible)
-                          ? "var(--linear-green)"
+                          ? "var(--text-sub)"
                           : "var(--text-muted)",
                       fontSize: "10px",
                       fontWeight: 700,
@@ -26894,7 +26877,9 @@ function MainOperatorConsole({
                             </button>
                             <button
                               type="button"
-                              className="mini-slot-btn primary"
+                              className={`mini-slot-btn ${
+                                chState.is_fullscreen ? "primary" : ""
+                              }`}
                               onClick={() =>
                                 void handleMultiChannelControl(
                                   "fullscreen",
@@ -27023,7 +27008,9 @@ function MainOperatorConsole({
                               </button>
                               <button
                                 type="button"
-                                className="mini-slot-btn primary"
+                                className={`mini-slot-btn ${
+                                  chState.is_fullscreen ? "primary" : ""
+                                }`}
                                 onClick={() =>
                                   void handleMultiChannelControl(
                                     "fullscreen",
@@ -27075,9 +27062,7 @@ function MainOperatorConsole({
                   </span>
                   <button
                     type="button"
-                    className={`mini-slot-btn ${
-                      quickBulkLinesPerSlide === 2 ? "primary" : ""
-                    }`}
+                    className="mini-slot-btn"
                     style={{ height: "20px", padding: "0 7px", fontSize: "9.5px" }}
                     onClick={() =>
                       setQuickBulkLinesPerSlide((v) => (v === 2 ? 0 : 2))
@@ -27122,7 +27107,7 @@ function MainOperatorConsole({
                     />
                     <button
                       type="button"
-                      className="mini-slot-btn primary"
+                      className="mini-slot-btn"
                       style={{ height: "27px", padding: "0 8px" }}
                       onClick={() =>
                         void handleQuickBibleRefAdd(
@@ -27252,7 +27237,7 @@ function MainOperatorConsole({
             <div className="status-footer-right">
               <span>
                 dohyunlim/radiant-presenter · v
-                {appUpdateStatus.current_version || "0.2.1"}
+                {appUpdateStatus.current_version || "0.2.2"}
               </span>
               <span
                 className={`footer-broadcast-badge ${

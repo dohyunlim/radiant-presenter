@@ -1,6 +1,6 @@
 [package]
 name = "radiant-temp"
-version = "0.2.1"
+version = "0.2.2"
 description = "Radiant Presenter — 예배 자막·성경·동영상 통합 송출 시스템"
 authors = ["Radiant Church"]
 edition = "2024"

@@ -1,14 +1,14 @@
 {
-    "version":  "0.2.1",
-    "tag":  "v0.2.1",
+    "version":  "0.2.2",
+    "tag":  "v0.2.2",
     "github_repo":  "dohyunlim/radiant-presenter",
-    "title":  "Radiant Presenter v0.2.1",
-    "notes":  "브로드캐스트 에디션 고가독성 UI 전면 개편 (구간별 컬러 슬라이드 카드, 2줄 카드형 예배 순서 리스트, 2x2 송출 마스터 컨트롤, 집중/연속 보기 및 다음 순서 이어보기)",
-    "published_at":  "2026-12-13T11:36:47Z",
-    "setup_file":  "Radiant Presenter_0.2.1_x64-setup.exe",
-    "setup_size_bytes":  5724765,
-    "setup_zip_file":  "Radiant Presenter_0.2.1_x64-setup.zip",
-    "setup_zip_size_bytes":  5708822,
+    "title":  "Radiant Presenter v0.2.2",
+    "notes":  "뉴트럴 다크(Neutral Dark) 무채색 방송 스튜디오 테마, 1px 직선 패널 분할, 무테두리 예배 순서 리스트, 24px 상단 컬러 헤더 슬라이드 카드 및 강조색 다이어트 적용",
+    "published_at":  "2026-12-13T12:04:33Z",
+    "setup_file":  "Radiant Presenter_0.2.2_x64-setup.exe",
+    "setup_size_bytes":  5724441,
+    "setup_zip_file":  "Radiant Presenter_0.2.2_x64-setup.zip",
+    "setup_zip_size_bytes":  5708502,
     "portable_file":  "Radiant Presenter.exe",
     "portable_size_bytes":  20114432
 }

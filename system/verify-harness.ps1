@@ -320,10 +320,12 @@ $RequiredCssTokens = @(
     ".broadcast-top-header",
     ".broadcast-order-card",
     ".broadcast-slides-grid",
-    ".tone-verse",
-    ".tone-chorus",
-    ".tone-bridge",
-    ".tone-outro",
+    ".tone-verse .slide-card-header",
+    ".tone-chorus .slide-card-header",
+    ".tone-bridge .slide-card-header",
+    ".tone-outro .slide-card-header",
+    ".tone-video .slide-card-header",
+    "--bg-slide-card: #1E1E22",
     ".broadcast-master-2x2",
     ".next-order-preview-bar",
     ".media-add-dashed-card",
@@ -338,6 +340,42 @@ foreach ($token in $RequiredCssTokens) {
         exit 1
     }
 }
+
+# 3D-2. Neutral Dark v0.2.2 Design System Invariants (Pure Achromatic Grays, 24px Strip Headers & Single ON AIR Badge)
+$RootBlock = ($AppCss -split '\[data-theme="light"\]')[0]
+$RequiredNeutralDarkHexes = @("#121214", "#18181B", "#1E1E22", "#222226", "#2A2A2E")
+foreach ($nHex in $RequiredNeutralDarkHexes) {
+    if (-not ($RootBlock -match [regex]::Escape($nHex))) {
+        Write-Host "[FAIL] Missing required Neutral Dark palette token in :root of src/App.css: $nHex" -ForegroundColor Red
+        exit 1
+    }
+}
+$ForbiddenOldNavyHexes = @("#0B101B", "#0E1525", "#0D1422", "#11192B", "#152033", "#1B2942", "#21304B", "#2E4266", "#0F172A", "#1E293B")
+foreach ($oldHex in $ForbiddenOldNavyHexes) {
+    if ($AppCss -match [regex]::Escape($oldHex)) {
+        Write-Host "[FAIL] Forbidden blue-navy tint hex detected in src/App.css: $oldHex" -ForegroundColor Red
+        exit 1
+    }
+}
+if ($AppCss -match "\.slide-card\.tone-(verse|chorus|bridge|outro|video)\s*\{") {
+    Write-Host "[FAIL] Full-card colored slide background (.slide-card.tone-*) detected in src/App.css! Color is strictly allowed only on 24px .slide-card-header!" -ForegroundColor Red
+    exit 1
+}
+if (-not ($AppCss -match "background:\s*#1E1E22\s*!important") -or -not ($AppCss -match "height:\s*24px")) {
+    Write-Host "[FAIL] Unified #1E1E22 .slide-card body or 24px .slide-card-header missing in src/App.css!" -ForegroundColor Red
+    exit 1
+}
+$MainConsoleParts = $AppTsx -split "function MainOperatorConsole"
+if ($MainConsoleParts.Count -lt 2) {
+    Write-Host "[FAIL] MainOperatorConsole component not found in src/App.tsx!" -ForegroundColor Red
+    exit 1
+}
+$MainConsoleOnAirCount = ([regex]::Matches($MainConsoleParts[1], "ON AIR")).Count
+if ($MainConsoleOnAirCount -gt 1) {
+    Write-Host "[FAIL] Duplicate 'ON AIR' badges detected in MainOperatorConsole ($MainConsoleOnAirCount found; max 1 allowed in top header)!" -ForegroundColor Red
+    exit 1
+}
+Write-Host "  -> Neutral Dark Palette (#121214/#18181B/#1E1E22/#222226/#2A2A2E), 0 Navy Hex, 24px Slide Strip & Single ON AIR Badge ($MainConsoleOnAirCount) Verified (PASS)" -ForegroundColor Gray
 
 # 3E. Required Rust Backend Commands & Payload Fields in src-tauri/src/lib.rs
 $RequiredRustTokens = @(

@@ -1,12 +1,12 @@
-# Radiant Presenter (레이디언트 프레젠터 · Broadcast Edition v0.2.1)
+# Radiant Presenter (레이디언트 프레젠터 · Broadcast Edition v0.2.2)
 
-교회 예배 방송실 환경에 최적화된 **고가독성 브로드캐스트 다크 콘솔 · 초저지연 예배 자막 · 성경 · 유성 동영상 통합 송출 시스템**입니다.  
+교회 예배 방송실 환경에 최적화된 **뉴트럴 다크(Neutral Dark) 직선 분할 브로드캐스트 스튜디오 콘솔 · 초저지연 예배 자막 · 성경 · 유성 동영상 통합 송출 시스템**입니다.  
 별도의 무거운 외부 프로그램 없이 **새찬송가 645장 전곡, CCM 4,200여 곡(총 4,880곡), 성경 66권 3종 역본(개역개정·개역한글·NIV)**이 기본 내장되어 있어 인터넷이 연결되지 않은 예배실에서도 즉시 찬양과 말씀을 검색하고 프로젝터·LED 스크린으로 송출할 수 있습니다.
 
-> **v0.2.1 Broadcast Edition 주요 개편 내역**
-> - **고가독성 브로드캐스트 콘솔 UI 전면 업그레이드**: 어두운 방송실에서도 눈이 편안한 딥 네이비·슬레이트 스튜디오 컬러와 `54px` 통합 상단 송출 헤더(`예배 송출 / WorshipNote 콘티 / 찬양 검색 / 성경 말씀 / 자막배경 / 업데이트`), 실시간 `[ON AIR]` 마스터 탈리 표시줄을 적용했습니다.
-> - **구간별 시맨틱 컬러 슬라이드 카드 & 집중/연속 보기**: 가사 가독성을 방해하던 카드 배경 사진을 제거하고 구간별 스튜디오 컬러 카드(`VERSE` 딥 틸 · `CHORUS` 로열 바이올렛 · `BRIDGE` 웜 브론즈 · `OUTRO/기도/광고` 에메랄드 슬레이트) 및 시안(`#38BDF8`) 라이브 송출 하이라이트, **`[집중 보기 | 전체 연속]`** 모드와 **`다음 순서 이어보기`** 배너를 제공합니다.
-> - **2줄 카드형 예배 순서 리스트 & 2×2 송출 마스터 컨트롤**: 좌측 `268px` 2줄 카드형 순서 리스트(마우스 드래그 이동 및 `+ 새 예배 순서 추가`)와 우측 `360px` 실시간 송출 모니터(`PROGRAM 1` 타임코드·레벨 미터), 직관적인 **2×2 송출 마스터 컨트롤(`송출 화면 전환` · `자막 오버레이` · `블랙아웃` · `전체 초기화`)**, **`즉시 송출 / + 순서에 추가`** 빠른 자막 패널을 지원합니다.
+> **v0.2.2 Neutral Dark Broadcast Studio 주요 개편 내역**
+> - **푸른기를 완전히 제거한 순수 무채색 뉴트럴 다크(Neutral Dark) 팔레트**: 장시간 예배 송출 시 시각 피로를 유발하던 네이비·슬레이트 톤을 완전히 걷어내고 전문 NLE·방송 스위처 표준 무채색 다크 그레이(`#121214` 캔버스 · `#18181B` 패널 · `#1E1E22` 슬라이드 카드 · `#222226` 컨트롤)와 또렷한 뉴트럴 타이포그래피(`#F4F4F5` / `#A1A1AA`)를 적용했습니다.
+> - **1px 직선 헤어라인 패널 분할 & 무테두리 예배 순서 리스트**: 둥근 외곽 박스 여백을 없애고 상단 헤더·좌측 순서 리스트·중앙 라이브 덱·하단 미디어 독·우측 송출 인스펙터 3단 블록을 정교한 `1px solid #2A2A2E` 직선으로 분할했으며, 좌측 `예배 순서 리스트`의 개별 테두리를 제거하고 선택된 순서에만 깔끔한 배경 하이라이트(`#27272C`)를 적용했습니다.
+> - **24px 상단 컬러 헤더 슬라이드 카드 & 강조색(ON AIR · 블루) 다이어트**: 모든 슬라이드 카드 본체를 `#1E1E22`로 통일하고 상단 `24px` 헤더 바에만 저채도 구간 컬러(`VERSE` · `CHORUS` · `BRIDGE` · `OUTRO` · `VIDEO`)를 적용하여 가사 가독성을 극대화했으며, `ON AIR` 탈리 배지는 최상단 헤더 우측 1곳에만 남기고 보조 버튼·서브 탭을 차분한 다크 그레이(`4px~5px` 샤프 라운드)로 정돈했습니다.
 
 ---
 
@@ -132,7 +132,7 @@
 개발 PC에서 아래 명령어 한 줄만 실행하면 **버전 번호 동기화 -> 4단계 무결성 검증(`verify-harness.ps1`) -> 포터블 실행 파일 및 NSIS 설치 프로그램(`.exe` / `.zip`) 빌드 -> GitHub Releases(`dohyunlim/radiant-presenter`) 자동 업로드**까지 한 번에 완료됩니다. *(Git HTTPS 자격 증명 또는 GitHub CLI가 연결되어 있으면 별도 도구 설치 없이 자동으로 릴리스 및 첨부 파일이 게시됩니다.)*
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File ".\system\publish-release.ps1" -Version 0.2.1 -Notes "예배 자막 및 기능 개선 패치"
+powershell -ExecutionPolicy Bypass -File ".\system\publish-release.ps1" -Version 0.2.2 -Notes "뉴트럴 다크 직선 분할 스튜디오 UI 및 강조색 다이어트 패치"
 ```
 
 - 기본 배포 저장소가 `dohyunlim/radiant-presenter`로 내장되어 있어 별도 `-Repo` 옵션 없이 바로 배포할 수 있으며, 다른 저장소로 배포할 때만 `-Repo "owner/repo"`를 지정하면 됩니다.
@@ -149,7 +149,7 @@ powershell -ExecutionPolicy Bypass -File ".\system\publish-release.ps1" -Version
 powershell -ExecutionPolicy Bypass -File ".\system\verify-harness.ps1"
 
 # 배포용 새 버전 원클릭 빌드 및 릴리스 검증 (DryRun 테스트)
-powershell -ExecutionPolicy Bypass -File ".\system\publish-release.ps1" -Version 0.2.1 -DryRun
+powershell -ExecutionPolicy Bypass -File ".\system\publish-release.ps1" -Version 0.2.2 -DryRun
 
 # Windows NSIS 설치 파일 및 실행 파일 수동 빌드
 Set-Location ".\system"
