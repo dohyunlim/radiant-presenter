@@ -4,11 +4,11 @@
     "github_repo":  "dohyunlim/radiant-presenter",
     "title":  "Radiant Presenter v0.2.1",
     "notes":  "브로드캐스트 에디션 고가독성 UI 전면 개편 (구간별 컬러 슬라이드 카드, 2줄 카드형 예배 순서 리스트, 2x2 송출 마스터 컨트롤, 집중/연속 보기 및 다음 순서 이어보기)",
-    "published_at":  "2026-12-13T11:15:12Z",
+    "published_at":  "2026-12-13T11:19:41Z",
     "setup_file":  "Radiant Presenter_0.2.1_x64-setup.exe",
-    "setup_size_bytes":  5724388,
+    "setup_size_bytes":  5724083,
     "setup_zip_file":  "Radiant Presenter_0.2.1_x64-setup.zip",
-    "setup_zip_size_bytes":  5708445,
+    "setup_zip_size_bytes":  5708137,
     "portable_file":  "Radiant Presenter.exe",
     "portable_size_bytes":  20113920
 }
