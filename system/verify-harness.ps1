@@ -222,7 +222,14 @@ $RequiredTsxTokens = @(
     "slideEff.fontSize",
     "broadcast-scope-cycle-btn",
     "slide-footer-bg-thumb",
-    "is-lyric-underlay",
+    "slide-live-status-badge",
+    "LIVE 송출 중",
+    "broadcast-core-toolbar",
+    "broadcast-style-popover",
+    "media-hover-actions-overlay",
+    "slide-bg-mini-indicator",
+    "formatSlideSectionBadgeLabel",
+    "isQuickOrderOptionsOpen",
     "dragOverSlidePos",
     "is-drop-before",
     "is-drop-after",
@@ -331,12 +338,22 @@ $RequiredCssTokens = @(
     ".broadcast-top-header",
     ".broadcast-order-card",
     ".broadcast-slides-grid",
-    ".tone-verse .slide-card-header",
-    ".tone-chorus .slide-card-header",
-    ".tone-bridge .slide-card-header",
-    ".tone-outro .slide-card-header",
-    ".tone-video .slide-card-header",
+    ".tone-verse .slide-tag-badge",
+    ".tone-chorus .slide-tag-badge",
+    ".tone-bridge .slide-tag-badge",
+    ".tone-outro .slide-tag-badge",
+    ".tone-video .slide-tag-badge",
     "--bg-slide-card: #1E1E22",
+    "--text-sub: #D4D4D8",
+    "--text-muted: #A1A1AA",
+    ".broadcast-core-toolbar",
+    ".broadcast-style-popover",
+    ".slide-live-status-badge",
+    ".slide-bg-mini-indicator",
+    ".media-hover-actions-overlay",
+    "padding: 16px 18px",
+    "gap: 14px",
+    "border: 2px solid #38BDF8 !important",
     ".broadcast-master-2x2",
     ".next-order-preview-bar",
     ".media-add-dashed-card",
@@ -344,7 +361,6 @@ $RequiredCssTokens = @(
     ".program-bg-transport-btn",
     ".broadcast-monitor-drawer-toggle",
     ".broadcast-scope-cycle-btn",
-    ".slide-bg-cue-strip.is-lyric-underlay",
     ".slide-footer-bg-thumb",
     ".slide-footer-bg-name",
     ".slide-footer-bg-tag",
@@ -360,12 +376,12 @@ foreach ($token in $RequiredCssTokens) {
     }
 }
 
-# 3D-2. Neutral Dark v0.2.2 Design System Invariants (Pure Achromatic Grays, 24px Strip Headers & Single ON AIR Badge)
+# 3D-2. Neutral Dark v0.2.4 Design System Invariants (High-Contrast #F4F4F5/#D4D4D8/#A1A1AA, Small Top-Left Section Tag Badge, 16px Padding, 14px Gap & Single ON AIR Badge)
 $RootBlock = ($AppCss -split '\[data-theme="light"\]')[0]
-$RequiredNeutralDarkHexes = @("#121214", "#18181B", "#1E1E22", "#222226", "#2A2A2E")
+$RequiredNeutralDarkHexes = @("#121214", "#18181B", "#1E1E22", "#222226", "#2A2A2E", "#F4F4F5", "#D4D4D8", "#A1A1AA")
 foreach ($nHex in $RequiredNeutralDarkHexes) {
     if (-not ($RootBlock -match [regex]::Escape($nHex))) {
-        Write-Host "[FAIL] Missing required Neutral Dark palette token in :root of src/App.css: $nHex" -ForegroundColor Red
+        Write-Host "[FAIL] Missing required High-Contrast Neutral Dark token in :root of src/App.css: $nHex" -ForegroundColor Red
         exit 1
     }
 }
@@ -376,12 +392,16 @@ foreach ($oldHex in $ForbiddenOldNavyHexes) {
         exit 1
     }
 }
-if ($AppCss -match "\.slide-card\.tone-(verse|chorus|bridge|outro|video)\s*\{") {
-    Write-Host "[FAIL] Full-card colored slide background (.slide-card.tone-*) detected in src/App.css! Color is strictly allowed only on 24px .slide-card-header!" -ForegroundColor Red
+if ($AppCss -match "#71717A|#64748B|#8E8E96") {
+    Write-Host "[FAIL] Forbidden low-contrast blurry dim gray hex (#71717A / #64748B / #8E8E96) detected in src/App.css!" -ForegroundColor Red
     exit 1
 }
-if (-not ($AppCss -match "background:\s*#1E1E22\s*!important") -or -not ($AppCss -match "height:\s*24px")) {
-    Write-Host "[FAIL] Unified #1E1E22 .slide-card body or 24px .slide-card-header missing in src/App.css!" -ForegroundColor Red
+if ($AppCss -match "\.slide-card\.tone-(verse|chorus|bridge|outro|video)\s*\{" -or $AppCss -match "\.tone-(verse|chorus|bridge|outro|video)\s+\.slide-card-header\s*\{") {
+    Write-Host "[FAIL] Full-card or full-header colored slide background detected in src/App.css! Section color is strictly allowed ONLY on small .slide-tag-badge!" -ForegroundColor Red
+    exit 1
+}
+if (-not ($AppCss -match "background:\s*#1E1E22\s*!important") -or -not ($AppCss -match "padding:\s*16px") -or -not ($AppCss -match "gap:\s*14px")) {
+    Write-Host "[FAIL] Unified #1E1E22 .slide-card body, 16px+ card padding, or 14px grid gap missing in src/App.css!" -ForegroundColor Red
     exit 1
 }
 $MainConsoleParts = $AppTsx -split "function MainOperatorConsole"
@@ -394,7 +414,7 @@ if ($MainConsoleOnAirCount -gt 1) {
     Write-Host "[FAIL] Duplicate 'ON AIR' badges detected in MainOperatorConsole ($MainConsoleOnAirCount found; max 1 allowed in top header)!" -ForegroundColor Red
     exit 1
 }
-Write-Host "  -> Neutral Dark Palette (#121214/#18181B/#1E1E22/#222226/#2A2A2E), 0 Navy Hex, 24px Slide Strip & Single ON AIR Badge ($MainConsoleOnAirCount) Verified (PASS)" -ForegroundColor Gray
+Write-Host "  -> Neutral Dark v0.2.4 Palette (#F4F4F5/#D4D4D8/#A1A1AA), 0 Blurry Gray, Small Tag Badges, 16px Padding/14px Gap & Single ON AIR Badge ($MainConsoleOnAirCount) Verified (PASS)" -ForegroundColor Gray
 
 # 3E. Required Rust Backend Commands & Payload Fields in src-tauri/src/lib.rs
 $RequiredRustTokens = @(
