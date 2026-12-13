@@ -3158,8 +3158,10 @@ const TRANSITION_OPTIONS = [
 const TEXT_COLOR_SWATCHES = [
   { hex: "#FFFFFF", label: "순백색 (White)" },
   { hex: "#FEF08A", label: "웜 골드 (Warm Gold)" },
+  { hex: "#FDBA74", label: "앰버 오렌지 (Warm Amber)" },
   { hex: "#A5F3FC", label: "아쿠아 시안 (Cyan)" },
   { hex: "#BBF7D0", label: "소프트 민트 (Mint)" },
+  { hex: "#DDD6FE", label: "소프트 라벤더 (Lavender)" },
   { hex: "#FBCFE8", label: "소프트 로즈 (Rose)" },
 ];
 
@@ -3285,6 +3287,50 @@ function getTagPastelClass(tag: string): string {
   return "";
 }
 
+export function getBroadcastSlideTone(
+  sectionTag: string,
+  deckCategory: string,
+  isVideoCue: boolean
+): "tone-verse" | "tone-chorus" | "tone-bridge" | "tone-outro" | "tone-video" {
+  if (isVideoCue) return "tone-video";
+  const upper = (sectionTag || "").trim().toUpperCase();
+  const cat = (deckCategory || "").trim();
+  if (
+    upper.includes("CHORUS") ||
+    upper.includes("후렴") ||
+    upper.includes("코러스") ||
+    upper === "찬양"
+  ) {
+    return "tone-chorus";
+  }
+  if (
+    upper.includes("BRIDGE") ||
+    upper.includes("브릿지") ||
+    upper.includes("연결")
+  ) {
+    return "tone-bridge";
+  }
+  if (
+    upper.includes("OUTRO") ||
+    upper.includes("INTRO") ||
+    upper.includes("간주") ||
+    upper.includes("전주") ||
+    upper.includes("엔딩") ||
+    upper.includes("축도") ||
+    upper.includes("기도") ||
+    upper.includes("광고") ||
+    upper.includes("소식") ||
+    upper.includes("환영") ||
+    upper.includes("봉헌") ||
+    (!upper.includes("VERSE") &&
+      !upper.includes("절") &&
+      (cat.includes("기도") || cat.includes("광고")))
+  ) {
+    return "tone-outro";
+  }
+  return "tone-verse";
+}
+
 function formatTimecodeMmSs(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "00:00";
   const rounded = Math.floor(sec);
@@ -3292,6 +3338,142 @@ function formatTimecodeMmSs(sec: number): string {
   const secs = rounded % 60;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
+
+function formatTimecodeHhMmSs(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "00:00:00";
+  const rounded = Math.floor(sec);
+  const hrs = Math.floor(rounded / 3600);
+  const mins = Math.floor((rounded % 3600) / 60);
+  const secs = rounded % 60;
+  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatWallClockHhMmSs(epochMs: number): string {
+  const dt = new Date(epochMs);
+  return `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}:${String(dt.getSeconds()).padStart(2, "0")}`;
+}
+
+const BroadcastCategoryIconSvg: React.FC<{ category: string; size?: number }> = ({
+  category,
+  size = 13,
+}) => {
+  const cat = (category || "").trim();
+  if (cat.includes("영상") || cat.includes("동영상") || cat.toUpperCase().includes("VIDEO")) {
+    return <StudioFilmSvg size={size} />;
+  }
+  if (cat.includes("말씀") || cat.includes("성경") || cat.includes("설교")) {
+    return (
+      <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M2.2 3.4C4.2 2.8 6.4 3.2 8 4.4c1.6-1.2 3.8-1.6 5.8-1v9.2c-2-.6-4.2-.2-5.8 1-1.6-1.2-3.8-1.6-5.8-1V3.4Z" />
+        <line x1="8" y1="4.4" x2="8" y2="13.6" />
+      </svg>
+    );
+  }
+  if (cat.includes("기도") || cat.includes("봉헌") || cat.includes("축도")) {
+    return (
+      <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M8 2.2v11.6M4.4 5.6h7.2" />
+      </svg>
+    );
+  }
+  if (cat.includes("광고") || cat.includes("소식") || cat.includes("환영")) {
+    return (
+      <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M8 2.4a3.6 3.6 0 0 0-3.6 3.6v2.7L3 10.6h10l-1.4-1.9V6A3.6 3.6 0 0 0 8 2.4Z" />
+        <path d="M6.6 12.4a1.6 1.6 0 0 0 2.8 0" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M6.2 12.2V4.1l6.4-1.5v8.1" />
+      <circle cx="4.5" cy="12.2" r="1.7" />
+      <circle cx="10.9" cy="10.7" r="1.7" />
+    </svg>
+  );
+};
+
+const BroadcastEyeOffSvg: React.FC<{ size?: number }> = ({ size = 13 }) => (
+  <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2.1 2.1l11.8 11.8" />
+    <path d="M6.7 6.8a1.9 1.9 0 0 0 2.5 2.5" />
+    <path d="M4.2 4.4C2.9 5.3 1.9 6.6 1.4 8c1.2 3 3.9 4.8 6.6 4.8 1.2 0 2.4-.3 3.4-.9" />
+    <path d="M7.1 3.3c.3-.1.6-.1.9-.1 2.7 0 5.4 1.8 6.6 4.8-.4 1-1.1 1.9-1.9 2.7" />
+  </svg>
+);
+
+const BroadcastPowerResetSvg: React.FC<{ size?: number }> = ({ size = 13 }) => (
+  <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8 2.1v5.2" />
+    <path d="M4.6 4.2a5.2 5.2 0 1 0 6.8 0" />
+  </svg>
+);
+
+const BroadcastSwitchScreenSvg: React.FC<{ size?: number }> = ({ size = 14 }) => (
+  <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="11.2 2.6 13.8 5.2 11.2 7.8" />
+    <line x1="2.4" y1="5.2" x2="13.6" y2="5.2" />
+    <polyline points="4.8 13.4 2.2 10.8 4.8 8.2" />
+    <line x1="13.6" y1="10.8" x2="2.4" y2="10.8" />
+  </svg>
+);
+
+const BroadcastOverlayLayerSvg: React.FC<{ size?: number }> = ({ size = 14 }) => (
+  <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="1.8" y="2.6" width="12.4" height="10.8" rx="1.8" />
+    <line x1="4.4" y1="10.4" x2="11.6" y2="10.4" />
+  </svg>
+);
+
+const BroadcastSearchSvg: React.FC<{ size?: number }> = ({ size = 13 }) => (
+  <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="7.1" cy="7.1" r="4.4" />
+    <line x1="10.4" y1="10.4" x2="13.9" y2="13.9" />
+  </svg>
+);
+
+const BroadcastEditPencilSvg: React.FC<{ size?: number }> = ({ size = 11 }) => (
+  <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M11.2 2.4l2.4 2.4-8.1 8.1-3.1.7.7-3.1 8.1-8.1Z" />
+  </svg>
+);
+
+const BroadcastChevronSvg: React.FC<{ open?: boolean; size?: number }> = ({
+  open = false,
+  size = 11,
+}) => (
+  <svg
+    className="ws-svg-icon"
+    viewBox="0 0 14 14"
+    width={size}
+    height={size}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    style={{
+      transform: open ? "rotate(180deg)" : "none",
+      transition: "transform 110ms ease",
+    }}
+  >
+    <polyline points="3.2 5.2 7 9 10.8 5.2" />
+  </svg>
+);
+
+const BroadcastPlusSvg: React.FC<{ size?: number }> = ({ size = 13 }) => (
+  <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+    <line x1="8" y1="3" x2="8" y2="13" />
+    <line x1="3" y1="8" x2="13" y2="8" />
+  </svg>
+);
+
+const BroadcastSendBoltSvg: React.FC<{ size?: number }> = ({ size = 13 }) => (
+  <svg className="ws-svg-icon" viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M13.8 2.2L7.2 8.8" />
+    <polygon points="13.8 2.2 9.5 13.8 7.2 8.8 2.2 6.5 13.8 2.2" />
+  </svg>
+);
 
 const WinMinimizeSvg: React.FC = () => (
   <svg className="ws-svg-icon" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
@@ -8345,7 +8527,35 @@ function MainOperatorConsole({
   const [activeDeckId, setActiveDeckId] = useState<string>(() =>
     loadInitialDeckId(loadInitialDecks())
   );
+  const activeDeckIdRef = useRef<string>(activeDeckId);
+  activeDeckIdRef.current = activeDeckId;
   const [isUnifiedFlowView, setIsUnifiedFlowView] = useState<boolean>(true);
+  const [isFocusedDeckView, setIsFocusedDeckView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("radiant_focused_deck_view_v1") !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const setFocusedDeckViewMode = (focused: boolean) => {
+    setIsFocusedDeckView(focused);
+    try {
+      localStorage.setItem("radiant_focused_deck_view_v1", focused ? "true" : "false");
+    } catch {
+      // Ignore
+    }
+  };
+  const [isStyleDetailOpen, setIsStyleDetailOpen] = useState<boolean>(false);
+  const [isMediaDockCollapsed, setIsMediaDockCollapsed] = useState<boolean>(false);
+  const [isAddOrderMenuOpen, setIsAddOrderMenuOpen] = useState<boolean>(false);
+  const [projectModalMode, setProjectModalMode] = useState<"save" | "load" | null>(null);
+  const [programClockMs, setProgramClockMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const clockTimer = window.setInterval(() => {
+      setProgramClockMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(clockTimer);
+  }, []);
   const [sectionCategoryFilter, setSectionCategoryFilter] =
     useState<string>("ALL");
   const [showAllMonitorSlots, setShowAllMonitorSlots] =
@@ -12213,7 +12423,8 @@ function MainOperatorConsole({
   ) => {
     const resolvedDeck =
       parentDeck || findSlideAcrossDecks(slide.id)?.deck || activeDeck;
-    if (resolvedDeck && resolvedDeck.id !== activeDeckId) {
+    if (resolvedDeck && resolvedDeck.id !== activeDeckIdRef.current) {
+      activeDeckIdRef.current = resolvedDeck.id;
       setActiveDeckId(resolvedDeck.id);
     }
     activeSlideIdRef.current = slide.id;
@@ -12550,23 +12761,11 @@ function MainOperatorConsole({
         return;
       }
 
-      // Build sequence across all sections in Unified Flow, or active section in Single View
+      // Build sequence across all worship orders so ArrowRight / Space / ArrowLeft flows smoothly and syncs activeDeckId in Focused View
       const flatFlow: { deck: SlideDeck; slide: SlideItem }[] = [];
-      if (isUnifiedFlowViewRef.current) {
-        for (const d of decksRef.current) {
-          for (const s of d.slides) {
-            flatFlow.push({ deck: d, slide: s });
-          }
-        }
-      } else {
-        const curDeck =
-          decksRef.current.find((d) =>
-            d.slides.some((s) => s.id === activeSlideIdRef.current)
-          ) || decksRef.current[0];
-        if (curDeck) {
-          for (const s of curDeck.slides) {
-            flatFlow.push({ deck: curDeck, slide: s });
-          }
+      for (const d of decksRef.current) {
+        for (const s of d.slides) {
+          flatFlow.push({ deck: d, slide: s });
         }
       }
 
@@ -13646,7 +13845,8 @@ function MainOperatorConsole({
 
   const handleAddBulkSlides = (
     asNewDeck: boolean,
-    categoryPreset: string = "찬양"
+    categoryPreset: string = "찬양",
+    autoBroadcastFirst: boolean = false
   ) => {
     const splitItems = splitPraiseLyricsIntoSlides(
       newLyricBulk,
@@ -13664,6 +13864,7 @@ function MainOperatorConsole({
       lyric_text: item.lyric_text,
     }));
 
+    let targetDeckForBroadcast: SlideDeck = activeDeck;
     if (asNewDeck) {
       const newDeckId = `deck-${baseId}`;
       const defaultBg = defaultBackgroundForCategory(categoryPreset);
@@ -13679,24 +13880,70 @@ function MainOperatorConsole({
       };
       const nextDecks = [...decksRef.current, newDeck];
       decksRef.current = nextDecks;
+      targetDeckForBroadcast = newDeck;
 
       setDecks(nextDecks);
       setActiveDeckId(newDeckId);
       setIsUnifiedFlowView(true);
       setSectionCategoryFilter("ALL");
-      // Do NOT alter live broadcast background or subtitle when adding slides in the deck!
     } else {
-      const nextDecks = decksRef.current.map((d) =>
-        d.id === activeDeck.id
-          ? { ...d, slides: [...d.slides, ...created] }
-          : d
-      );
+      const nextDecks = decksRef.current.map((d) => {
+        if (d.id !== activeDeck.id) return d;
+        const updated = { ...d, slides: [...d.slides, ...created] };
+        targetDeckForBroadcast = updated;
+        return updated;
+      });
       decksRef.current = nextDecks;
       setDecks(nextDecks);
     }
 
     setNewLyricBulk("");
     setNewDeckTitleInput("");
+
+    if (autoBroadcastFirst && created[0]) {
+      activateSlideWithMediaCue(created[0], targetDeckForBroadcast);
+    }
+  };
+
+  const handleQuickImmediateBroadcast = () => {
+    if (newLyricBulk.trim().length > 0) {
+      const asNew = Boolean(newDeckTitleInput.trim());
+      handleAddBulkSlides(
+        asNew,
+        asNew ? bulkTargetCategory : activeDeck.category,
+        true
+      );
+      return;
+    }
+    if (bibleQuickRefInput.trim().length > 0) {
+      void handleQuickBibleRefAdd(bibleQuickRefInput, true, true);
+      return;
+    }
+    const targetMatch =
+      (activeSlideId !== null ? findSlideAcrossDecks(activeSlideId) : null) ||
+      (activeDeck.slides[0]
+        ? { deck: activeDeck, slide: activeDeck.slides[0] }
+        : null);
+    if (targetMatch) {
+      activateSlideWithMediaCue(targetMatch.slide, targetMatch.deck);
+    }
+  };
+
+  const handleQuickAppendToOrder = () => {
+    if (newLyricBulk.trim().length > 0) {
+      const asNew = Boolean(newDeckTitleInput.trim());
+      handleAddBulkSlides(
+        asNew,
+        asNew ? bulkTargetCategory : activeDeck.category,
+        false
+      );
+      return;
+    }
+    if (bibleQuickRefInput.trim().length > 0) {
+      void handleQuickBibleRefAdd(bibleQuickRefInput, true, false);
+      return;
+    }
+    handleAddSingleSlide(activeDeck.id);
   };
 
   // ============================================================================
@@ -22561,53 +22808,114 @@ function MainOperatorConsole({
         style={{ display: "none" }}
       />
 
-      {/* Row 0: Studio Precision Titlebar (30px) */}
+      {/* Row 0: Unified 54px Broadcast Console Top Header */}
       <div
-        className="custom-titlebar"
+        className="custom-titlebar broadcast-top-header"
         onMouseDown={(e) => {
           if (e.button === 0) handleMainWindowAction("drag");
         }}
         onDoubleClick={() => handleMainWindowAction("toggle_maximize")}
       >
-        <div className="titlebar-left">
-          <RadiantChurchBrandBadge size={20} />
-          <span className="titlebar-title">Radiant Presenter</span>
-          <span className="titlebar-subtitle">
-            통합 예배·영상 송출 콘솔
-          </span>
+        {/* Left Brand Cluster */}
+        <div className="broadcast-brand-cluster">
+          <RadiantChurchBrandBadge size={28} />
+          <div className="broadcast-brand-stack">
+            <span className="broadcast-brand-title">RADIANT PRESENTER</span>
+            <span className="broadcast-brand-subtitle">
+              통합 예배·영상 송출 콘솔 (v{appUpdateStatus.current_version || "0.2.1"})
+            </span>
+          </div>
         </div>
 
-        <div
-          className="window-controls"
+        {/* Center Mode Switcher Pill Bar */}
+        <nav
+          className="broadcast-mode-nav"
+          aria-label="주요 콘솔 모드 전환"
           onMouseDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
         >
           <button
             type="button"
-            className="btn-pill"
-            style={{ height: "21px", padding: "0 8px", fontSize: "10.5px", marginRight: "4px" }}
-            onClick={toggleUiTheme}
-            title="스튜디오 테마 전환 (라이트 / 다크)"
+            className={`broadcast-mode-btn ${
+              activeMainTab === "worship" &&
+              !isContiModalOpen &&
+              !isPraiseModalOpen &&
+              !isBibleModalOpen &&
+              !isPlateStudioOpen
+                ? "is-active"
+                : ""
+            }`}
+            onClick={() => {
+              setIsContiModalOpen(false);
+              setIsPraiseModalOpen(false);
+              setIsBibleModalOpen(false);
+              setIsPlateStudioOpen(false);
+              setActiveMainTab("worship");
+            }}
+            title="실시간 예배 슬라이드 및 배경 송출 콘솔"
           >
-            <svg className="ws-svg-icon" viewBox="0 0 16 16">
-              {uiTheme === "dark" ? (
-                <path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1M10.8 8a2.8 2.8 0 1 1-5.6 0 2.8 2.8 0 0 1 5.6 0Z" />
-              ) : (
-                <path d="M13.2 10.1A5.8 5.8 0 0 1 5.9 2.8a5.8 5.8 0 1 0 7.3 7.3Z" />
-              )}
-            </svg>
-            <span>{uiTheme === "dark" ? "라이트 모드" : "다크 모드"}</span>
+            <span className="broadcast-mode-cyan-dot" />
+            <span>예배 송출</span>
           </button>
+
+          <button
+            type="button"
+            className={`broadcast-mode-btn conti-accent ${
+              isContiModalOpen ? "is-active" : ""
+            }`}
+            onClick={() => {
+              void openWorshipNoteContiModal();
+            }}
+            title="Radiant WorshipNote 주차별 콘티 불러오기 및 찬양 덱 일괄 생성"
+          >
+            <StudioContiSyncSvg size={12} />
+            <span>WorshipNote 콘티</span>
+          </button>
+
+          <button
+            type="button"
+            className={`broadcast-mode-btn ${isPraiseModalOpen ? "is-active" : ""}`}
+            onClick={() => openPraiseStudioModal()}
+            title="새찬송가 645장 · CCM 4,200여 곡 통합 찬양 가사 검색"
+          >
+            <BroadcastSearchSvg size={12} />
+            <span>찬양 검색</span>
+          </button>
+
+          <button
+            type="button"
+            className={`broadcast-mode-btn ${isBibleModalOpen ? "is-active" : ""}`}
+            onClick={openBibleStudioModal}
+            title="성경 66권(개역개정·개역한글·NIV) 말씀 검색 및 슬라이드 생성"
+          >
+            <BroadcastCategoryIconSvg category="말씀" size={12} />
+            <span>성경 말씀</span>
+          </button>
+
+          <button
+            type="button"
+            className={`broadcast-mode-btn ${isPlateStudioOpen ? "is-active" : ""}`}
+            onClick={() => openSubtitlePlateStudio("presets")}
+            title="방송급 자막배경(로워써드) 10종 · 내 PC 투명 PNG 자막바 · 커스텀 제작"
+          >
+            <SubtitlePlateStudioIconSvg size={12} />
+            <span>자막배경</span>
+          </button>
+
           <button
             ref={updateTriggerBtnRef}
             type="button"
-            className={`titlebar-update-btn ${
+            className={`broadcast-mode-btn titlebar-update-btn ${
+              activeMainTab === "update" || isUpdatePopoverOpen
+                ? "is-active is-open"
+                : ""
+            } ${
               isActivelyUpdating
                 ? "is-updating"
                 : updateCheckResult?.has_update
                   ? "has-update"
                   : ""
-            } ${activeMainTab === "update" || isUpdatePopoverOpen ? "is-open" : ""}`}
+            }`}
             onClick={() => {
               setIsUpdatePopoverOpen(false);
               if (activeMainTab === "update") {
@@ -22624,50 +22932,155 @@ function MainOperatorConsole({
                 ? updateProgress?.message || "업데이트 진행 중"
                 : updateCheckResult?.has_update
                   ? `새 버전 v${updateCheckResult.latest_version} 원클릭 업데이트 탭 열기`
-                  : `현재 버전 v${appUpdateStatus.current_version || "0.1.0"} · 프로그램 업데이트 탭 열기`
+                  : `현재 버전 v${appUpdateStatus.current_version || "0.2.1"} · 프로그램 업데이트 탭 열기`
             }
           >
+            <StudioUpdateTabSvg size={13} />
+            <span>업데이트</span>
             {isActivelyUpdating && updateProgress ? (
-              <>
-                <StudioUpdateArrowSvg size={11} />
-                <span>업데이트 {updateProgress.percent}%</span>
-              </>
+              <span className="update-tab-progress-badge">
+                {updateProgress.percent}%
+              </span>
             ) : updateCheckResult?.has_update ? (
-              <>
-                <StudioUpdateArrowSvg size={11} />
-                <span>새 버전 v{updateCheckResult.latest_version} 업데이트</span>
-              </>
-            ) : (
-              <span>v{appUpdateStatus.current_version || "0.1.0"}</span>
-            )}
+              <span className="update-tab-new-badge">
+                NEW v{updateCheckResult.latest_version}
+              </span>
+            ) : null}
           </button>
+        </nav>
+
+        {/* Right Master Tally & Window Controls Cluster */}
+        <div
+          className="broadcast-header-right"
+          onMouseDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          {(() => {
+            const isTopOnAir =
+              (!isTextCleared && Boolean(currentLiveSlide)) ||
+              (activePlaybackRole === "foreground" &&
+                activeMediaKind === "video") ||
+              anyFullscreenOutput;
+            return (
+              <button
+                type="button"
+                className={`broadcast-onair-pill ${isTopOnAir ? "is-live" : ""}`}
+                onClick={() => {
+                  if (activeMainTab !== "worship") {
+                    setActiveMainTab("worship");
+                  }
+                  if (activeSlideId !== null) {
+                    const liveDeck = findSlideAcrossDecks(activeSlideId)?.deck;
+                    if (liveDeck && liveDeck.id !== activeDeckId) {
+                      setActiveDeckId(liveDeck.id);
+                    }
+                    window.setTimeout(() => {
+                      const el = document.querySelector(
+                        `[data-slide-id="${activeSlideId}"]`
+                      );
+                      if (el) {
+                        el.scrollIntoView({ behavior: "smooth", block: "center" });
+                      }
+                    }, 40);
+                  }
+                }}
+                title={
+                  isTopOnAir
+                    ? "현재 실시간 송출 중 (클릭 시 송출 중인 슬라이드로 이동)"
+                    : "현재 송출 대기 상태"
+                }
+              >
+                <span
+                  className={`on-air-red-dot ${isTopOnAir ? "is-active" : ""}`}
+                />
+                <span>{isTopOnAir ? "ON AIR" : "STANDBY"}</span>
+              </button>
+            );
+          })()}
+
           <button
             type="button"
-            className="win-ctrl-btn"
-            onClick={() => handleMainWindowAction("minimize")}
-            title="최소화"
-            aria-label="최소화"
+            className={`broadcast-top-action-btn ${
+              isTextCleared ? "is-amber-active" : ""
+            }`}
+            onClick={handleClearTextOnly}
+            title="자막 숨김 — 배경 영상 및 카운트다운·공지 배너는 유지하고 자막만 숨깁니다 (단축키: F1)"
           >
-            <WinMinimizeSvg />
+            <BroadcastEyeOffSvg size={13} />
+            <span>자막 숨김</span>
           </button>
+
           <button
             type="button"
-            className="win-ctrl-btn"
-            onClick={() => handleMainWindowAction("toggle_maximize")}
-            title={isMainMaximized ? "이전 크기로" : "최대화"}
-            aria-label={isMainMaximized ? "이전 크기로" : "최대화"}
+            className="broadcast-top-action-btn danger-hover"
+            onClick={handleClearAll}
+            title="초기화 — 자막·배경·오버레이 모든 송출 레이어를 즉시 초기화합니다 (단축키: F4)"
           >
-            <WinMaximizeSvg isMaximized={isMainMaximized} />
+            <BroadcastPowerResetSvg size={13} />
+            <span>초기화</span>
           </button>
+
+          <span
+            className="broadcast-res-pill"
+            title={`출력 해상도: ${videoHealth.resolution} @ 60FPS`}
+          >
+            {videoHealth.resolution.includes("3840") ||
+            videoHealth.resolution.toUpperCase().includes("4K")
+              ? "4K UHD"
+              : "FHD"}{" "}
+            · 60FPS
+          </span>
+
           <button
             type="button"
-            className="win-ctrl-btn win-close"
-            onClick={() => handleMainWindowAction("close")}
-            title="종료"
-            aria-label="종료"
+            className="broadcast-top-action-btn"
+            style={{ padding: "0 8px" }}
+            onClick={toggleUiTheme}
+            title={
+              uiTheme === "dark"
+                ? "스튜디오 라이트 모드로 전환"
+                : "브로드캐스트 다크 모드로 전환"
+            }
+            aria-label="테마 전환"
           >
-            <WinCloseSvg />
+            <svg className="ws-svg-icon" viewBox="0 0 16 16" width="13" height="13">
+              {uiTheme === "dark" ? (
+                <path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1M10.8 8a2.8 2.8 0 1 1-5.6 0 2.8 2.8 0 0 1 5.6 0Z" />
+              ) : (
+                <path d="M13.2 10.1A5.8 5.8 0 0 1 5.9 2.8a5.8 5.8 0 1 0 7.3 7.3Z" />
+              )}
+            </svg>
           </button>
+
+          <div className="window-controls">
+            <button
+              type="button"
+              className="win-ctrl-btn"
+              onClick={() => handleMainWindowAction("minimize")}
+              title="최소화"
+              aria-label="최소화"
+            >
+              <WinMinimizeSvg />
+            </button>
+            <button
+              type="button"
+              className="win-ctrl-btn"
+              onClick={() => handleMainWindowAction("toggle_maximize")}
+              title={isMainMaximized ? "이전 크기로" : "최대화"}
+              aria-label={isMainMaximized ? "이전 크기로" : "최대화"}
+            >
+              <WinMaximizeSvg isMaximized={isMainMaximized} />
+            </button>
+            <button
+              type="button"
+              className="win-ctrl-btn win-close"
+              onClick={() => handleMainWindowAction("close")}
+              title="종료"
+              aria-label="종료"
+            >
+              <WinCloseSvg />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -22879,129 +23292,25 @@ function MainOperatorConsole({
         </div>
       )}
 
-      {/* 3-Pane Desktop Broadcast Workspace: Left Sidebar | Center Stage | Right Inspector */}
+      {/* 3-Pane Desktop Broadcast Workspace: Left Order List (268px) | Center Deck Stage | Right Monitor & Controls (360px) */}
       <div className="linear-app-body">
-        {/* LEFT SIDEBAR (214px Fixed — Worship Order Navigation) */}
+        {/* LEFT SIDEBAR (268px — Spacious 2-Line Card-Style Worship Order List) */}
         <aside className="linear-sidebar">
-          <div className="radiant-sidebar-brand-card">
-            <RadiantChurchBrandBadge size={32} />
-            <div className="radiant-sidebar-brand-text">
-              <span className="radiant-sidebar-brand-title">RADIANT STUDIO</span>
-              <span className="radiant-sidebar-brand-sub">레이디언트 워십 프레젠터</span>
+          <div className="broadcast-sidebar-header">
+            <div className="broadcast-sidebar-title-group">
+              <span className="broadcast-sidebar-heading">예배 순서 리스트</span>
+              <span className="broadcast-order-total-badge">
+                {decks.length}순서
+              </span>
             </div>
-          </div>
-
-          <div className="linear-sidebar-action-row">
-            <button
-              type="button"
-              className="linear-new-issue-btn"
-              onClick={() => handleAddNewDeck("찬양")}
-              title="예배 순서에 새 섹션 추가"
-            >
-              <svg className="ws-svg-icon" viewBox="0 0 16 16">
-                <path d="M8 3.2v9.6M3.2 8h9.6" />
-              </svg>
-              <span>새 순서 추가</span>
-            </button>
-          </div>
-
-          <div style={{ padding: "0 2px 4px" }}>
-            <div className="studio-search-box" style={{ width: "100%" }}>
-              <svg className="ws-svg-icon" viewBox="0 0 16 16" style={{ color: "var(--text-muted)" }}>
-                <circle cx="7.2" cy="7.2" r="4.5" />
-                <path d="M10.6 10.6L14 14" />
-              </svg>
-              <input
-                type="text"
-                className="studio-search-input"
-                placeholder="가사 · 말씀 · 순서 검색"
-                value={searchQuery}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSearchQuery(val);
-                  if (val.trim().length > 0 && activeMainTab !== "worship") {
-                    setActiveMainTab("worship");
-                  }
-                }}
-              />
-            </div>
-          </div>
-
-          {/* Primary View (Unified Worship Order & Dedicated In-App Update Tab) */}
-          <div className="linear-sidebar-nav-section">
-            <button
-              type="button"
-              className={`linear-nav-item ${
-                activeMainTab === "worship" && sectionCategoryFilter === "ALL"
-                  ? "is-active"
-                  : ""
-              }`}
-              onClick={() => {
-                setActiveMainTab("worship");
-                handleSelectCategorySection("ALL");
-              }}
-            >
-              <div className="linear-nav-item-left">
-                <svg className="ws-svg-icon" viewBox="0 0 16 16">
-                  <rect x="2.2" y="2.5" width="11.6" height="11" rx="1.8" />
-                  <path d="M6 2.5v11" />
-                </svg>
-                <span className="linear-nav-label">전체 예배 순서</span>
-              </div>
-              <span className="linear-nav-count">{totalSlidesCount}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`linear-nav-item update-sidebar-nav-btn ${
-                activeMainTab === "update" ? "is-active" : ""
-              } ${updateCheckResult?.has_update ? "has-update" : ""}`}
-              onClick={handleOpenUpdateTab}
-              title={
-                updateCheckResult?.has_update
-                  ? `새 업데이트 v${updateCheckResult.latest_version} 출시됨 — 클릭하여 업데이트 탭 열기`
-                  : `프로그램 업데이트 탭 (현재 v${appUpdateStatus.current_version || "0.1.0"})`
-              }
-            >
-              <div className="linear-nav-item-left">
-                <StudioUpdateTabSvg size={13} />
-                <span className="linear-nav-label">업데이트</span>
-              </div>
-              {isActivelyUpdating && updateProgress ? (
-                <span className="update-tab-progress-badge">
-                  {updateProgress.percent}%
-                </span>
-              ) : updateCheckResult?.has_update ? (
-                <span className="update-tab-new-badge">
-                  NEW v{updateCheckResult.latest_version}
-                </span>
-              ) : (
-                <span className="linear-nav-count">
-                  v{appUpdateStatus.current_version || "0.1.0"}
-                </span>
-              )}
-            </button>
-          </div>
-
-          {/* Worship Order list (Shift/Ctrl Multi-Selection) */}
-          <div
-            className="linear-sidebar-section-heading"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "4px",
-            }}
-          >
-            <span>순서 목록</span>
             {selectedDeckIds.length > 1 && decks.length > 1 && (
               <button
                 type="button"
                 className="mini-slot-btn"
                 style={{
-                  height: "19px",
+                  height: "20px",
                   padding: "0 6px",
-                  fontSize: "9.5px",
+                  fontSize: "10px",
                   color: "var(--on-air-red)",
                   borderColor: "var(--on-air-red-border)",
                   backgroundColor: "var(--on-air-red-soft)",
@@ -23010,12 +23319,42 @@ function MainOperatorConsole({
                   e.stopPropagation();
                   handleDeleteMultipleDecks(selectedDeckIds);
                 }}
-                title="Shift / Ctrl 키로 다중 선택된 섹션들을 한 번에 삭제합니다"
+                title="Shift / Ctrl 키로 다중 선택된 순서들을 한 번에 삭제합니다"
               >
                 선택 {selectedDeckIds.length}개 삭제
               </button>
             )}
           </div>
+
+          <div className="broadcast-sidebar-search">
+            <span style={{ color: "var(--text-muted)", display: "inline-flex" }}>
+              <BroadcastSearchSvg size={13} />
+            </span>
+            <input
+              type="text"
+              placeholder="순서 · 가사 검색..."
+              value={searchQuery}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSearchQuery(val);
+                if (val.trim().length > 0 && activeMainTab !== "worship") {
+                  setActiveMainTab("worship");
+                }
+              }}
+            />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                className="broadcast-search-clear-btn"
+                onClick={() => setSearchQuery("")}
+                title="검색어 지우기"
+                aria-label="검색어 지우기"
+              >
+                <WinCloseSvg size={9} />
+              </button>
+            )}
+          </div>
+
           <div
             ref={sidebarTeamsScrollRef}
             className="linear-sidebar-teams-scroll"
@@ -23024,6 +23363,8 @@ function MainOperatorConsole({
               const isDeckSelected = dItem.id === activeDeck.id;
               const isCurrent =
                 activeMainTab === "worship" && isDeckSelected;
+              const isLiveDeck =
+                liveSlideMatch?.deck.id === dItem.id && !isTextCleared;
               const isMultiSelected =
                 activeMainTab === "worship" &&
                 selectedDeckIds.length > 1 &&
@@ -23038,27 +23379,27 @@ function MainOperatorConsole({
                 dragOverDeckId === dItem.id && dragOverDeckPos === "before";
               const isDeckDropAfter =
                 dragOverDeckId === dItem.id && dragOverDeckPos === "after";
-              const isSectionOnAir =
-                isDeckSelected &&
-                (!isTextCleared ||
-                  (activePlaybackRole === "foreground" &&
-                    activeMediaKind === "video"));
+
               return (
-                <button
+                <div
                   key={dItem.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   data-deck-id={dItem.id}
-                  className={`linear-nav-item ${isCurrent ? "is-active" : ""} ${
-                    isMultiSelected ? "is-multi-selected" : ""
-                  } ${isDeckDragging ? "is-deck-dragging" : ""} ${
-                    isDeckDropBefore ? "is-deck-drop-before" : ""
-                  } ${isDeckDropAfter ? "is-deck-drop-after" : ""}`}
+                  className={`linear-nav-item broadcast-order-card ${
+                    isCurrent ? "is-active" : ""
+                  } ${isMultiSelected ? "is-multi-selected" : ""} ${
+                    isDeckDragging ? "is-deck-dragging" : ""
+                  } ${isDeckDropBefore ? "is-deck-drop-before" : ""} ${
+                    isDeckDropAfter ? "is-deck-drop-after" : ""
+                  }`}
                   onMouseDown={(e) => {
                     if (
                       e.button !== 0 ||
                       e.shiftKey ||
                       e.ctrlKey ||
-                      e.metaKey
+                      e.metaKey ||
+                      (e.target as HTMLElement)?.closest(".order-card-del-btn")
                     ) {
                       return;
                     }
@@ -23115,6 +23456,16 @@ function MainOperatorConsole({
                     setSectionCategoryFilter("ALL");
                     handleSelectDeck(dItem);
                   }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedDeckIds([dItem.id]);
+                      lastClickedDeckIdRef.current = dItem.id;
+                      setActiveMainTab("worship");
+                      setSectionCategoryFilter("ALL");
+                      handleSelectDeck(dItem);
+                    }
+                  }}
                   onDoubleClick={() => {
                     setActiveMainTab("worship");
                     setActiveDeckId(dItem.id);
@@ -23134,9 +23485,9 @@ function MainOperatorConsole({
                       deckId: dItem.id,
                     });
                   }}
-                  title={`${dIdx + 1}. [${dItem.category}] ${dItem.title} (드래그: 예배 순서 이동 · 좌클릭: 이동 · Shift/Ctrl+클릭: 다중 선택 · 우클릭: 섹션 메뉴)`}
+                  title={`${dIdx + 1}. [${dItem.category}] ${dItem.title} (드래그: 순서 이동 · 클릭: 선택 및 송출 · Shift/Ctrl+클릭: 다중 선택 · 우클릭: 메뉴)`}
                 >
-                  <div className="linear-nav-item-left">
+                  <div className="broadcast-order-card-left">
                     <svg
                       className="deck-drag-grip-svg"
                       viewBox="0 0 10 14"
@@ -23149,1394 +23500,1606 @@ function MainOperatorConsole({
                       <circle cx="3" cy="11" r="1.15" />
                       <circle cx="7" cy="11" r="1.15" />
                     </svg>
-                    {isSectionOnAir ? (
+
+                    {isCurrent ? (
+                      <span className="broadcast-order-play-icon">
+                        <StudioPlaySvg size={10} />
+                      </span>
+                    ) : isLiveDeck ? (
                       <span
-                        className="on-air-red-dot is-active"
-                        style={{ marginLeft: "1px", marginRight: "2px" }}
+                        className="linear-status-circle is-active"
+                        title="현재 실시간 송출 중인 순서"
                       />
-                    ) : (
-                      <span
-                        className="on-air-red-dot"
-                        style={{ marginLeft: "1px", marginRight: "2px" }}
-                      />
-                    )}
-                    <span className="linear-nav-label">
-                      {dIdx + 1}. {dItem.title}
-                    </span>
+                    ) : null}
+
+                    <div className="broadcast-order-card-body">
+                      <span className="broadcast-order-card-title">
+                        {String(dIdx + 1).padStart(2, "0")}. {dItem.title}
+                      </span>
+                      <span className="broadcast-order-card-meta">
+                        {dItem.slides.length} 슬라이드 · {dItem.category}
+                      </span>
+                    </div>
                   </div>
-                  <span className="linear-nav-count">{dItem.slides.length}</span>
-                </button>
+
+                  <div className="broadcast-order-card-right">
+                    <span
+                      className="broadcast-order-cat-chip"
+                      title={`분류: ${dItem.category}`}
+                    >
+                      <BroadcastCategoryIconSvg
+                        category={dItem.category}
+                        size={13}
+                      />
+                    </span>
+                    {decks.length > 1 && (
+                      <button
+                        type="button"
+                        className="order-card-del-btn"
+                        title="이 순서 삭제"
+                        aria-label="이 순서 삭제"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteActiveDeck(dItem.id);
+                        }}
+                      >
+                        <WinCloseSvg size={9} />
+                      </button>
+                    )}
+                  </div>
+                </div>
               );
             })}
           </div>
 
-          {/* Sidebar Bottom: Simple 1-Click Save & File Load */}
-          <div className="linear-sidebar-footer">
+          {/* Sidebar Bottom Anchored Footer: + 새 예배 순서 추가 & 예배 저장 / 불러오기 */}
+          <div className="linear-sidebar-footer broadcast-sidebar-footer">
             {projectStatusMsg && (
               <div
                 className="live-dot-badge"
-                style={{ justifyContent: "center", width: "100%" }}
+                style={{
+                  justifyContent: "center",
+                  width: "100%",
+                  height: "auto",
+                  padding: "5px 8px",
+                  whiteSpace: "normal",
+                  textAlign: "center",
+                  lineHeight: 1.35,
+                }}
               >
                 {projectStatusMsg}
               </div>
             )}
-            <div className="linear-sidebar-footer-row">
-              <button
-                type="button"
-                className="btn-pill primary-indigo"
-                onClick={() => {
-                  handleSaveWorshipProject();
-                  handleExportProjectJsonFile();
-                }}
-                title="클릭 즉시 현재 예배 순서와 배경을 파일(.radiant.json)로 저장합니다"
-              >
-                예배 저장
-              </button>
-              <label
-                className="btn-pill"
-                title="저장된 예배 파일(.radiant.json / .json)을 찾아 불러옵니다"
-              >
-                <span>예배 불러오기</span>
-                <input
-                  type="file"
-                  accept=".json,.radiant.json"
-                  onChange={handleImportProjectJsonFile}
-                  style={{ display: "none" }}
-                />
-              </label>
-            </div>
-          </div>
-        </aside>
 
-        {/* CENTER + RIGHT MAIN AREA */}
-        <div className="linear-main-area">
-          {activeMainTab === "worship" && (
-            <>
-          {/* Top Worship Order Bar */}
-          <div className="deck-manager-bar">
-            <div className="deck-tabs-scroll">
-              <span className="linear-view-title">
-                {sectionCategoryFilter === "ALL"
-                  ? "예배 순서"
-                  : `${sectionCategoryFilter} 순서`}
-              </span>
-              <span className="linear-view-count">
-                {visibleDeckGroups.length}순서 · {totalSlidesCount}장
-              </span>
-
-              <span className="toolbar-divider" />
-
-              <button
-                type="button"
-                className="btn-pill primary-indigo"
-                onClick={() => openPraiseStudioModal()}
-                title="새찬송가 645장 · CCM 가사 통합 검색 및 2줄 자동 분할"
-              >
-                찬양 검색
-              </button>
-              <button
-                type="button"
-                className="btn-pill conti-accent"
-                onClick={() => openWorshipNoteContiModal()}
-                title="Radiant WorshipNote에서 작성한 주차별 콘티를 불러와 찬양 슬라이드 덱을 한 번에 생성합니다"
-              >
-                <StudioContiSyncSvg size={11} />
-                <span>콘티 불러오기</span>
-              </button>
-              <button
-                type="button"
-                className="btn-pill sage-accent"
-                onClick={openBibleStudioModal}
-                title="성경 66권 검색 및 성경 말씀 슬라이드 생성"
-              >
-                성경 말씀
-              </button>
-              <button
-                type="button"
-                className="linear-dashed-btn video-cue-btn"
-                onClick={handleOpenOrCreateVideoOrder}
-                title="다운로드한 영상 파일(광고·선교보고·간증·예화)을 선택하거나 미디어 보관함에서 골라 전용 [영상] 예배 순서를 추가합니다"
-              >
-                <StudioFilmSvg size={11} />
-                <span>동영상 순서</span>
-              </button>
-
-              <span className="toolbar-divider" />
-
+            {isAddOrderMenuOpen && (
               <div
-                className="quick-order-strip"
-                title="빈 예배 섹션 빠른 추가"
+                className="broadcast-quick-add-popover"
+                onClick={(e) => e.stopPropagation()}
               >
-                <span className="quick-order-prefix">+</span>
-                {(["찬양", "기도", "말씀", "광고"] as const).map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    className="quick-order-btn"
-                    onClick={() => handleAddNewDeck(cat)}
-                    title={`빈 [${cat}] 순서 추가`}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="deck-bar-right-actions">
-              <div className="studio-icon-pair">
-                <button
-                  type="button"
-                  className="studio-icon-btn"
-                  disabled={undoCount === 0}
-                  onClick={handleUndoDecks}
-                  aria-label="실행 취소"
-                  title={`실행 취소 (단축키: Ctrl+Z) — 이전 작업 단계로 되돌립니다 (${undoCount}단계 가능)`}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
                 >
-                  <StudioUndoSvg size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="studio-icon-btn"
-                  disabled={redoCount === 0}
-                  onClick={handleRedoDecks}
-                  aria-label="다시 실행"
-                  title={`다시 실행 (단축키: Ctrl+Y / Ctrl+Shift+Z) — 취소한 작업을 복원합니다 (${redoCount}단계 가능)`}
-                >
-                  <StudioRedoSvg size={13} />
-                </button>
-              </div>
-
-              <select
-                className="compact-select"
-                style={{
-                  height: "24px",
-                  padding: "0 6px",
-                  fontSize: "10.5px",
-                  borderColor:
-                    autoAdvanceSec > 0
-                      ? "var(--accent-blue)"
-                      : "var(--border-warm-strong)",
-                  color:
-                    autoAdvanceSec > 0
-                      ? "var(--accent-text)"
-                      : "var(--text-main)",
-                  fontWeight: autoAdvanceSec > 0 ? 700 : 600,
-                }}
-                value={autoAdvanceSec}
-                onChange={(e) => {
-                  const sec = Number(e.target.value) || 0;
-                  setAutoAdvanceSec(sec);
-                  showProjectToast(
-                    sec > 0
-                      ? `[자동 순환 활성화] 현재 섹션 슬라이드를 ${sec}초 간격으로 순환 송출합니다.`
-                      : "[자동 순환 해제] 수동 송출 모드로 전환되었습니다."
-                  );
-                }}
-                title="광고·환영·기도문 슬라이드 자동 순환 송출 타이머 (현재 섹션 내 자동 루프)"
-              >
-                <option value={0}>순환 꺼짐</option>
-                <option value={3}>순환 3초</option>
-                <option value={5}>순환 5초</option>
-                <option value={7}>순환 7초</option>
-                <option value={10}>순환 10초</option>
-                <option value={15}>순환 15초</option>
-              </select>
-
-              <button
-                type="button"
-                className={`btn-pill ${
-                  stageOverlay.isCountdownActive || stageOverlay.isNoticeActive
-                    ? "primary-indigo"
-                    : isStageOverlayBarOpen
-                      ? "sage-accent"
-                      : ""
-                }`}
-                style={{ height: "24px", padding: "0 8px", fontSize: "10.5px" }}
-                onClick={() => setIsStageOverlayBarOpen((v) => !v)}
-                title="예배 전 카운트다운 타이머 및 긴급 공지 자막 오버레이 제어바 열기/닫기"
-              >
-                {(stageOverlay.isCountdownActive ||
-                  stageOverlay.isNoticeActive) && (
-                  <span className="on-air-red-dot is-active" />
-                )}
-                <span>
-                  {stageOverlay.isCountdownActive
-                    ? `타이머 ${formatCountdownMmSs(
-                        (stageOverlay.countdownTargetEpochMs ??
-                          overlayNowEpochMs) - overlayNowEpochMs
-                      )}`
-                    : "타이머·공지"}
-                </span>
-              </button>
-
-              {!isStageOverlayBarOpen &&
-                (stageOverlay.isCountdownActive ||
-                  stageOverlay.isNoticeActive) && (
-                  <button
-                    type="button"
-                    className="btn-pill danger-subtle"
-                    style={{
-                      height: "24px",
-                      padding: "0 7px",
-                      fontSize: "10.5px",
-                    }}
-                    onClick={handleClearStageOverlays}
-                    title="단축키: F2 (슬라이드 자막은 유지하고 공지·타이머 레이어만 즉시 숨김)"
+                  <span
+                    className="mono-tag"
+                    style={{ color: "var(--text-main)", fontWeight: 700 }}
                   >
-                    공지·타이머 끄기
-                  </button>
-                )}
-
-              <button
-                type="button"
-                className={`studio-icon-btn ${
-                  isEditingDeckMeta ? "is-active" : ""
-                }`}
-                onClick={() => setIsEditingDeckMeta((v) => !v)}
-                aria-label="현재 순서 설정"
-                title="현재 순서 제목·분류·배경 설정"
-              >
-                <StudioSlidersSvg size={13} />
-              </button>
-
-              <span className="toolbar-divider" />
-
-              <span
-                className={`live-dot-badge ${
-                  (!isTextCleared && currentLiveSlide) ||
-                  (activePlaybackRole === "foreground" &&
-                    activeMediaKind === "video")
-                    ? "is-on-air"
-                    : ""
-                }`}
-                style={{ height: "24px", padding: "0 7px" }}
-              >
-                <span
-                  className={`on-air-red-dot ${
-                    (!isTextCleared && currentLiveSlide) ||
-                    (activePlaybackRole === "foreground" &&
-                      activeMediaKind === "video")
-                      ? "is-active"
-                      : ""
-                  }`}
-                />
-                <span>
-                  {activePlaybackRole === "foreground" &&
-                  activeMediaKind === "video"
-                    ? "ON AIR · 영상"
-                    : !isTextCleared && currentLiveSlide
-                      ? autoAdvanceSec > 0
-                        ? `ON AIR · ${autoAdvanceSec}초`
-                        : "ON AIR"
-                      : "대기"}
-                </span>
-              </span>
-              <button
-                type="button"
-                className="btn-pill"
-                style={{ height: "24px", padding: "0 8px", fontSize: "10.5px" }}
-                onClick={handleClearTextOnly}
-                title="단축키: F1 또는 ESC (배경·영상은 유지하고 자막만 숨김)"
-              >
-                자막 숨김
-              </button>
-              <button
-                type="button"
-                className="btn-pill danger-subtle"
-                style={{ height: "24px", padding: "0 8px", fontSize: "10.5px" }}
-                onClick={handleClearAll}
-                title="단축키: F4 (자막·영상·카운트다운·공지 전체 초기화)"
-              >
-                초기화
-              </button>
-            </div>
-          </div>
-
-          {/* Inline Video Order Creator Bar (+ 동영상 순서) */}
-          {isVideoOrderPickerOpen && (
-            <div className="deck-edit-inline-bar">
-              <span
-                className="pro-cat-badge cat-video"
-                style={{ flexShrink: 0 }}
-              >
-                영상 순서 추가
-              </span>
-              <button
-                type="button"
-                className="btn-pill primary-indigo"
-                style={{ height: "24px", padding: "0 10px" }}
-                onClick={() =>
-                  handlePickLocalVideoFiles({ createVideoOrderAfter: true })
-                }
-                title="내 PC의 MP4/MOV/WEBM 동영상 파일을 직접 선택하여 [영상] 예배 순서를 생성합니다"
-              >
-                + 내 PC 동영상 파일 선택
-              </button>
-              {mediaBin.some((m) => m.mediaKind === "video") && (
-                <>
-                  <span className="toolbar-divider" />
-                  <span className="mono-tag" style={{ flexShrink: 0 }}>
-                    보관함 영상:
+                    추가할 예배 순서 선택
                   </span>
-                  <select
-                    className="compact-select"
-                    style={{ maxWidth: "220px", height: "24px" }}
-                    value={selectedBinVideoForOrder}
-                    onChange={(e) =>
-                      setSelectedBinVideoForOrder(e.target.value)
-                    }
-                  >
-                    {mediaBin
-                      .filter((m) => m.mediaKind === "video")
-                      .map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.name} ({v.sizeMb})
-                        </option>
-                      ))}
-                  </select>
                   <button
                     type="button"
-                    className="btn-pill sage-accent"
-                    style={{ height: "24px", padding: "0 9px" }}
+                    className="broadcast-search-clear-btn"
+                    onClick={() => setIsAddOrderMenuOpen(false)}
+                    aria-label="닫기"
+                  >
+                    <WinCloseSvg size={9} />
+                  </button>
+                </div>
+                <div className="broadcast-quick-add-grid">
+                  {(["찬양", "기도", "말씀", "광고"] as const).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className="btn-pill"
+                      style={{ height: "28px", justifyContent: "flex-start" }}
+                      onClick={() => {
+                        setIsAddOrderMenuOpen(false);
+                        handleAddNewDeck(cat);
+                      }}
+                    >
+                      <BroadcastCategoryIconSvg category={cat} size={12} />
+                      <span>+ {cat}</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn-pill"
+                    style={{
+                      height: "28px",
+                      justifyContent: "flex-start",
+                      borderColor: "var(--cue-amber-border)",
+                      color: "var(--cue-amber-text)",
+                    }}
                     onClick={() => {
-                      const chosen = mediaBin.find(
-                        (m) => m.id === selectedBinVideoForOrder
-                      );
-                      if (chosen) {
-                        createVideoOrderFromMediaItems([chosen], false);
-                      }
+                      setIsAddOrderMenuOpen(false);
+                      setActiveMainTab("worship");
+                      handleOpenOrCreateVideoOrder();
                     }}
                   >
-                    + 영상 순서 생성
+                    <StudioFilmSvg size={12} />
+                    <span>+ 동영상 순서</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-pill conti-accent"
+                    style={{ height: "28px", justifyContent: "flex-start" }}
+                    onClick={() => {
+                      setIsAddOrderMenuOpen(false);
+                      void openWorshipNoteContiModal();
+                    }}
+                  >
+                    <StudioContiSyncSvg size={11} />
+                    <span>콘티 불러오기</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {projectModalMode === "save" && (
+              <div
+                className="broadcast-project-popover"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <span
+                    className="mono-tag"
+                    style={{ color: "var(--text-main)", fontWeight: 700 }}
+                  >
+                    예배 프로젝트 저장
+                  </span>
+                  <button
+                    type="button"
+                    className="broadcast-search-clear-btn"
+                    onClick={() => setProjectModalMode(null)}
+                    aria-label="닫기"
+                  >
+                    <WinCloseSvg size={9} />
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  className="studio-input"
+                  style={{ height: "28px" }}
+                  value={projectTitleInput}
+                  onChange={(e) => setProjectTitleInput(e.target.value)}
+                  placeholder="예: 2026-12-13 주일 통합예배"
+                />
+                <div className="broadcast-quick-add-grid">
+                  <button
+                    type="button"
+                    className="btn-pill primary-indigo"
+                    style={{ height: "28px" }}
+                    onClick={() => {
+                      void handleSaveWorshipProject(projectTitleInput);
+                      setProjectModalMode(null);
+                    }}
+                  >
+                    projects 폴더 저장
                   </button>
                   <button
                     type="button"
                     className="btn-pill"
-                    style={{ height: "24px", padding: "0 9px" }}
+                    style={{ height: "28px" }}
                     onClick={() => {
-                      const chosen = mediaBin.find(
-                        (m) => m.id === selectedBinVideoForOrder
-                      );
-                      if (chosen) {
-                        createVideoOrderFromMediaItems([chosen], true);
-                      }
+                      void handleSaveWorshipProject(projectTitleInput);
+                      handleExportProjectJsonFile();
+                      setProjectModalMode(null);
                     }}
                   >
-                    생성 후 즉시 송출
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                className="mini-slot-btn"
-                style={{ marginLeft: "auto", flexShrink: 0 }}
-                onClick={() => setIsVideoOrderPickerOpen(false)}
-              >
-                닫기
-              </button>
-            </div>
-          )}
-
-          {/* ProPresenter Live Stage Countdown & Emergency Notice Overlay Bar */}
-          {isStageOverlayBarOpen && (
-            <div className="stage-overlay-inline-bar">
-              <div className="stage-overlay-control-group">
-                <span
-                  className="mono-tag"
-                  style={{
-                    color: "var(--text-main)",
-                    fontWeight: 700,
-                    flexShrink: 0,
-                  }}
-                >
-                  카운트다운
-                </span>
-                <input
-                  type="text"
-                  className="studio-input"
-                  style={{
-                    flex: "1 1 135px",
-                    minWidth: "110px",
-                    maxWidth: "190px",
-                    height: "24px",
-                    padding: "0 7px",
-                    fontSize: "11px",
-                  }}
-                  value={countdownLabelInput}
-                  onChange={(e) => setCountdownLabelInput(e.target.value)}
-                  placeholder="예배 시작 카운트다운"
-                  title="카운트다운 상단 안내 문구"
-                />
-                <button
-                  type="button"
-                  className="mini-slot-btn"
-                  style={{ height: "24px", flexShrink: 0 }}
-                  onClick={() => handleStartCountdownTimer(3)}
-                >
-                  3분
-                </button>
-                <button
-                  type="button"
-                  className="mini-slot-btn"
-                  style={{ height: "24px", flexShrink: 0 }}
-                  onClick={() => handleStartCountdownTimer(5)}
-                >
-                  5분
-                </button>
-                <button
-                  type="button"
-                  className="mini-slot-btn"
-                  style={{ height: "24px", flexShrink: 0 }}
-                  onClick={() => handleStartCountdownTimer(10)}
-                >
-                  10분
-                </button>
-                <input
-                  type="number"
-                  min={1}
-                  max={180}
-                  className="studio-input"
-                  style={{
-                    width: "44px",
-                    height: "24px",
-                    padding: "0 4px",
-                    fontSize: "11px",
-                    textAlign: "center",
-                    flexShrink: 0,
-                  }}
-                  value={countdownMinutesInput}
-                  onChange={(e) =>
-                    setCountdownMinutesInput(
-                      Math.max(1, Math.min(180, Number(e.target.value) || 1))
-                    )
-                  }
-                  title="직접 입력 (분 단위)"
-                />
-                <button
-                  type="button"
-                  className="mini-slot-btn primary"
-                  style={{ height: "24px", padding: "0 8px", flexShrink: 0 }}
-                  onClick={() =>
-                    handleStartCountdownTimer(countdownMinutesInput)
-                  }
-                >
-                  타이머 송출
-                </button>
-                {stageOverlay.isCountdownActive && (
-                  <>
-                    <span
-                      className="live-dot-badge is-on-air"
-                      style={{ height: "24px", padding: "0 6px", flexShrink: 0 }}
-                    >
-                      <span className="on-air-red-dot is-active" />
-                      <span>
-                        {formatCountdownMmSs(
-                          (stageOverlay.countdownTargetEpochMs ??
-                            overlayNowEpochMs) - overlayNowEpochMs
-                        )}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      style={{ height: "24px", flexShrink: 0 }}
-                      onClick={handleStopCountdownTimer}
-                      title="카운트다운 타이머 정지"
-                    >
-                      정지
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <div className="stage-overlay-control-group">
-                <span
-                  className="mono-tag"
-                  style={{
-                    color: "var(--text-main)",
-                    fontWeight: 700,
-                    flexShrink: 0,
-                  }}
-                >
-                  긴급 공지
-                </span>
-                <input
-                  type="text"
-                  className="studio-input"
-                  style={{
-                    flex: "1 1 120px",
-                    minWidth: 0,
-                    height: "24px",
-                    padding: "0 8px",
-                    fontSize: "11px",
-                  }}
-                  value={noticeTextInput}
-                  onChange={(e) => setNoticeTextInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleToggleNoticeBanner(true);
-                    }
-                  }}
-                  placeholder="긴급 안내 문구 입력 (예: 12가 3456 차량 이동 주차 바랍니다)"
-                />
-                <button
-                  type="button"
-                  className="mini-slot-btn"
-                  style={{ height: "24px", flexShrink: 0 }}
-                  onClick={() =>
-                    setNoticeTextInput(
-                      "차량 이동 안내: 이중 주차된 차량 차주분께서는 지금 이동 주차를 부탁드립니다."
-                    )
-                  }
-                  title="차량 이동 안내 기본 문구 입력"
-                >
-                  차량 안내
-                </button>
-                <button
-                  type="button"
-                  className="mini-slot-btn"
-                  style={{ height: "24px", flexShrink: 0 }}
-                  onClick={() =>
-                    setNoticeTextInput(
-                      "예배 안내: 잠시 후 예배가 시작됩니다. 휴대폰은 진동이나 무음으로 전환해 주시기 바랍니다."
-                    )
-                  }
-                  title="예배 시작 전 안내 문구 입력"
-                >
-                  예배 안내
-                </button>
-                <button
-                  type="button"
-                  className={`mini-slot-btn ${
-                    stageOverlay.isNoticeActive ? "" : "primary"
-                  }`}
-                  style={{ height: "24px", padding: "0 8px", flexShrink: 0 }}
-                  onClick={() => handleToggleNoticeBanner()}
-                >
-                  {stageOverlay.isNoticeActive ? "공지 끄기" : "공지 송출"}
-                </button>
-                {(stageOverlay.isCountdownActive ||
-                  stageOverlay.isNoticeActive) && (
-                  <button
-                    type="button"
-                    className="mini-slot-btn"
-                    style={{
-                      height: "24px",
-                      flexShrink: 0,
-                      color: "var(--on-air-red)",
-                      borderColor: "var(--on-air-red-border)",
-                    }}
-                    onClick={handleClearStageOverlays}
-                    title="단축키: F2 (슬라이드 자막은 유지하고 공지·타이머 레이어만 즉시 숨김)"
-                  >
-                    숨김 (F2)
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="studio-icon-btn"
-                  style={{ flexShrink: 0 }}
-                  onClick={() => setIsStageOverlayBarOpen(false)}
-                  title="타이머·공지 바 접기"
-                  aria-label="타이머·공지 바 접기"
-                >
-                  <WinCloseSvg size={10} />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Inline Section Title, Category & Dedicated Section Background Editor */}
-          {isEditingDeckMeta && (
-            <div className="deck-edit-inline-bar">
-              <span className="mono-tag" style={{ flexShrink: 0 }}>
-                순서 설정:
-              </span>
-              <select
-                className="compact-select"
-                value={activeDeck.category}
-                onChange={(e) =>
-                  handleUpdateDeckMeta("category", e.target.value)
-                }
-              >
-                <option value="찬양">찬양</option>
-                <option value="경배와 찬양">경배와 찬양</option>
-                <option value="기도">기도</option>
-                <option value="말씀">말씀</option>
-                <option value="광고">광고</option>
-                <option value="영상">영상</option>
-                <option value="특송">특송</option>
-              </select>
-              <input
-                type="text"
-                className="studio-input"
-                style={{ flex: "1 1 140px", maxWidth: "220px", height: "24px" }}
-                value={activeDeck.title}
-                onChange={(e) => handleUpdateDeckMeta("title", e.target.value)}
-                placeholder="순서 제목 입력..."
-              />
-              <span className="mono-tag" style={{ flexShrink: 0 }}>
-                배경:
-              </span>
-              <VisualMediaCueThumb
-                media={mediaBin.find(
-                  (m) => m.id === activeDeck.backgroundMediaId
-                )}
-                width={42}
-                height={24}
-                className="section-bg-visual-box"
-              />
-              <select
-                className="compact-select"
-                style={{ maxWidth: "180px" }}
-                value={activeDeck.backgroundMediaId || ""}
-                onChange={(e) =>
-                  handleAssignDeckBackground(
-                    activeDeck.id,
-                    e.target.value || null
-                  )
-                }
-              >
-                <option value="">이전 배경 유지</option>
-                {mediaBin.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="mini-slot-btn"
-                onClick={() => handleMoveDeckStep(activeDeck.id, -1)}
-                title="순서 위로 이동"
-              >
-                위로
-              </button>
-              <button
-                type="button"
-                className="mini-slot-btn"
-                onClick={() => handleMoveDeckStep(activeDeck.id, 1)}
-                title="순서 아래로 이동"
-              >
-                아래로
-              </button>
-              <button
-                type="button"
-                className="mini-slot-btn"
-                onClick={() => handleDuplicateActiveDeck(activeDeck)}
-              >
-                순서 복제
-              </button>
-              <button
-                type="button"
-                className="btn-pill primary-indigo"
-                style={{ marginLeft: "auto" }}
-                onClick={() => setIsEditingDeckMeta(false)}
-              >
-                완료
-              </button>
-            </div>
-          )}
-
-          {/* Row 2 (34px): Compact Subtitle Style & Transition Toolbar (Scoped to Active Deck or Active Slide) */}
-          <header className="console-header">
-            <div className="toolbar-controls">
-              <div className="toolbar-cluster">
-                <div
-                  className="segmented-group"
-                  title="자막 스타일·폰트 적용 범위 선택: [전체]는 예배 전체 모든 순서에 일괄 적용, [덱 적용]은 현재 선택된 순서(덱)에만 적용, [슬라이드]는 현재 선택된 슬라이드에만 독립 적용됩니다."
-                >
-                  <button
-                    type="button"
-                    className={`seg-btn ${
-                      toolbarStyleScope === "global" ? "is-selected" : ""
-                    }`}
-                    onClick={() => setToolbarStyleScope("global")}
-                    title="예배 전체 모든 순서·슬라이드에 기본 스타일로 일괄 적용"
-                  >
-                    전체
-                  </button>
-                  <button
-                    type="button"
-                    className={`seg-btn ${
-                      toolbarStyleScope === "deck" ? "is-selected" : ""
-                    }`}
-                    onClick={() => setToolbarStyleScope("deck")}
-                    title="현재 선택된 순서(덱)에만 스타일 적용"
-                  >
-                    덱 적용
-                  </button>
-                  <button
-                    type="button"
-                    className={`seg-btn ${
-                      toolbarStyleScope === "slide" ? "is-selected" : ""
-                    }`}
-                    onClick={() => setToolbarStyleScope("slide")}
-                    title="현재 선택된 슬라이드에만 스타일 독립 적용"
-                  >
-                    슬라이드
+                    파일 내보내기
                   </button>
                 </div>
+              </div>
+            )}
 
-                <select
-                  className="compact-select"
-                  style={{ maxWidth: "118px", padding: "0 6px" }}
-                  value={toolbarEffectiveStyle.fontFamily}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    handleToolbarStylePatch({ fontFamily: v });
+            {projectModalMode === "load" && (
+              <div
+                className="broadcast-project-popover"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
                   }}
-                  title="송출 자막 폰트 선택 (선택된 적용 범위에만 독립 적용)"
                 >
-                  {!allFontOptions.some(
-                    (f) => f.id === toolbarEffectiveStyle.fontFamily
-                  ) && (
-                    <option value={toolbarEffectiveStyle.fontFamily}>
-                      {extractPrimaryFontDisplayName(
-                        toolbarEffectiveStyle.fontFamily
-                      )}{" "}
-                      (현재 적용됨)
-                    </option>
-                  )}
-                  {allFontOptions.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.shortLabel}
-                    </option>
-                  ))}
-                </select>
+                  <span
+                    className="mono-tag"
+                    style={{ color: "var(--text-main)", fontWeight: 700 }}
+                  >
+                    저장된 예배 불러오기 ({savedProjects.length})
+                  </span>
+                  <button
+                    type="button"
+                    className="broadcast-search-clear-btn"
+                    onClick={() => setProjectModalMode(null)}
+                    aria-label="닫기"
+                  >
+                    <WinCloseSvg size={9} />
+                  </button>
+                </div>
+                {savedProjects.length > 0 ? (
+                  <div className="broadcast-saved-projects-list">
+                    {savedProjects.map((meta) => (
+                      <div
+                        key={meta.file_name}
+                        className="broadcast-saved-project-item"
+                        onClick={() => {
+                          void handleLoadWorshipProject(meta);
+                          setProjectModalMode(null);
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div
+                            style={{
+                              fontSize: "11.5px",
+                              fontWeight: 700,
+                              color: "var(--text-main)",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {meta.title}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: "10px",
+                              color: "var(--text-muted)",
+                            }}
+                          >
+                            {meta.section_count}순서 · {meta.slide_count}장 ·{" "}
+                            {meta.saved_at}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="broadcast-search-clear-btn"
+                          title="삭제"
+                          onClick={(e) => {
+                            void handleDeleteWorshipProject(meta, e);
+                          }}
+                        >
+                          <WinCloseSvg size={9} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      color: "var(--text-muted)",
+                      padding: "6px 2px",
+                    }}
+                  >
+                    저장된 예배가 없습니다. 아래 버튼으로 외부 파일을 열 수 있습니다.
+                  </div>
+                )}
                 <label
-                  className="mini-slot-btn"
-                  style={{ height: "24px", padding: "0 6px", cursor: "pointer" }}
-                  title="내 PC의 폰트 파일(.ttf, .otf, .woff, .woff2)을 찾아 새 자막 폰트로 추가합니다"
+                  className="btn-pill sage-accent"
+                  style={{ width: "100%", height: "28px", cursor: "pointer" }}
                 >
-                  <span>+폰트</span>
+                  <span>내 PC 예배 파일(.radiant.json) 열기</span>
                   <input
                     type="file"
-                    accept=".ttf,.otf,.woff,.woff2"
-                    onChange={(e) => handleImportFontFile(e)}
+                    accept=".json,.radiant.json"
+                    onChange={(e) => {
+                      handleImportProjectJsonFile(e);
+                      setProjectModalMode(null);
+                    }}
                     style={{ display: "none" }}
                   />
                 </label>
               </div>
+            )}
 
-              <span className="toolbar-divider" />
+            <button
+              type="button"
+              className={`broadcast-add-order-btn ${
+                isAddOrderMenuOpen ? "is-open" : ""
+              }`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setProjectModalMode(null);
+                setIsAddOrderMenuOpen((v) => !v);
+              }}
+              title="찬양 · 기도 · 말씀 · 광고 · 동영상 · WorshipNote 콘티 순서 추가"
+            >
+              <BroadcastPlusSvg size={13} />
+              <span>새 예배 순서 추가</span>
+            </button>
 
-              <div className="toolbar-cluster">
-                <select
-                  className="compact-select"
-                  style={{ maxWidth: "112px", padding: "0 6px" }}
-                  value={toolbarEffectiveStyle.transitionType}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    handleToolbarStylePatch({ transitionType: v });
-                  }}
-                  title="자막 전환 애니메이션 효과"
-                >
-                  {TRANSITION_OPTIONS.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-                {toolbarEffectiveStyle.transitionType !== "cut" && (
-                  <select
-                    className="compact-select"
-                    style={{ width: "62px", padding: "0 5px" }}
-                    value={Number(
-                      (toolbarEffectiveStyle.transitionDurationSec ?? 0.35).toFixed(2)
-                    )}
-                    onChange={(e) => {
-                      const sec = Number(e.target.value);
-                      setTransitionDurationSec(sec);
-                      handleToolbarStylePatch({ transitionDurationSec: sec });
-                    }}
-                    title="자막 전환 애니메이션 시간(초) 설정"
-                  >
-                    <option value={0.15}>0.15초</option>
-                    <option value={0.25}>0.25초</option>
-                    <option value={0.35}>0.35초</option>
-                    <option value={0.5}>0.50초</option>
-                    <option value={0.7}>0.70초</option>
-                    <option value={1.0}>1.00초</option>
-                    <option value={1.5}>1.50초</option>
-                    <option value={2.0}>2.00초</option>
-                  </select>
-                )}
-              </div>
-
-              <span className="toolbar-divider" />
-
-              <div className="toolbar-cluster">
-                <div className="control-pill">
-                  <span className="mono-tag">
-                    크기 {toolbarEffectiveStyle.fontSize}
-                  </span>
-                  <input
-                    type="range"
-                    min={30}
-                    max={90}
-                    value={toolbarEffectiveStyle.fontSize}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      handleToolbarStylePatch({ fontSize: v });
-                    }}
-                  />
-                </div>
-
-                <div className="control-pill">
-                  <span className="mono-tag">
-                    배경 {toolbarEffectiveStyle.boxOpacityPct}%
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={toolbarEffectiveStyle.boxOpacityPct}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      handleToolbarStylePatch({ boxOpacityPct: v });
-                    }}
-                  />
-                </div>
-
-                <div className="segmented-group" title="자막 세로 위치 (독립 적용)">
-                  {(
-                    [
-                      { id: "bottom", label: "하단" },
-                      { id: "center", label: "중앙" },
-                      { id: "top", label: "상단" },
-                    ] as const
-                  ).map((pos) => (
-                    <button
-                      key={pos.id}
-                      type="button"
-                      className={`seg-btn ${
-                        toolbarEffectiveStyle.positionAlign === pos.id
-                          ? "is-selected"
-                          : ""
-                      }`}
-                      onClick={() => {
-                        handleToolbarStylePatch({ positionAlign: pos.id });
-                      }}
-                    >
-                      {pos.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div
-                  className="segmented-group"
-                  title="기본 자막 박스 형태 (선택 시 디자이너 자막배경을 해제하고 기본 형태로 전환합니다)"
-                >
-                  {(
-                    [
-                      { id: "full-bar", label: "와이드" },
-                      { id: "rounded", label: "박스" },
-                      { id: "none", label: "투명" },
-                    ] as const
-                  ).map((bs) => (
-                    <button
-                      key={bs.id}
-                      type="button"
-                      className={`seg-btn ${
-                        !toolbarEffectiveStyle.subtitlePlateId &&
-                        toolbarEffectiveStyle.boxStyle === bs.id
-                          ? "is-selected"
-                          : ""
-                      }`}
-                      onClick={() => {
-                        handleApplySubtitlePlateChoice(null, {
-                          classicBoxStyle: bs.id,
-                          silentToast: true,
-                        });
-                      }}
-                    >
-                      {bs.label}
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  className={`toolbar-plate-trigger-btn ${
-                    toolbarActivePlatePreset ? "is-active" : ""
-                  }`}
-                  onClick={() => openSubtitlePlateStudio("presets")}
-                  title={
-                    toolbarActivePlatePreset
-                      ? `현재 자막배경: ${toolbarActivePlatePreset.name} — 클릭하여 다른 디자인·워터마크·내 PC 자막바 선택`
-                      : "우리교회 시그니처·다니엘기도회 등 방송급 자막배경 10종 및 내 PC 투명 PNG 자막바 선택"
-                  }
-                >
-                  <span
-                    className="plate-color-chip-duo"
-                    style={{
-                      background: toolbarActivePlatePreset
-                        ? `linear-gradient(180deg, ${toolbarActivePlatePreset.topHex} 0%, ${toolbarActivePlatePreset.topHex} 50%, ${toolbarActivePlatePreset.bottomHex} 50%, ${toolbarActivePlatePreset.bottomHex} 100%)`
-                        : "linear-gradient(180deg, #1F134C 0%, #1F134C 50%, #32216B 50%, #32216B 100%)",
-                      borderColor:
-                        toolbarActivePlatePreset?.accentHex || "#D4B46A",
-                    }}
-                  />
-                  <span className="toolbar-plate-trigger-label">
-                    {toolbarActivePlatePreset
-                      ? toolbarActivePlatePreset.shortName
-                      : "자막배경 디자인"}
-                  </span>
-                </button>
-              </div>
-
-              <span className="toolbar-divider" />
-
-              <div className="toolbar-cluster">
-                <select
-                  className="compact-select"
-                  style={{ padding: "0 6px" }}
-                  value={toolbarEffectiveStyle.textAlign}
-                  onChange={(e) => {
-                    const v = e.target.value as "center" | "left" | "right";
-                    handleToolbarStylePatch({ textAlign: v });
-                  }}
-                  title="글자 가로 정렬 (현재 덱 또는 현재 슬라이드에만 독립 적용)"
-                >
-                  <option value="center">정렬·중앙</option>
-                  <option value="left">정렬·좌측</option>
-                  <option value="right">정렬·우측</option>
-                </select>
-
-                <select
-                  className="compact-select"
-                  style={{ padding: "0 6px" }}
-                  value={toolbarEffectiveStyle.strokeWidth}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    handleToolbarStylePatch({ strokeWidth: v });
-                  }}
-                  title="글자 테두리 두께"
-                >
-                  <option value={0}>테두리 없음</option>
-                  <option value={1.5}>테두리 기본</option>
-                  <option value={2.6}>테두리 굵게</option>
-                </select>
-
-                <div className="color-swatch-group" title="자막 글자 색상">
-                  {TEXT_COLOR_SWATCHES.map((sw) => (
-                    <button
-                      key={sw.hex}
-                      type="button"
-                      className={`swatch-dot ${
-                        toolbarEffectiveStyle.textColor === sw.hex
-                          ? "is-selected"
-                          : ""
-                      }`}
-                      style={{ backgroundColor: sw.hex }}
-                      title={sw.label}
-                      onClick={() => {
-                        handleToolbarStylePatch({ textColor: sw.hex });
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
+            <div className="linear-sidebar-footer-row">
+              <button
+                type="button"
+                className={`btn-pill ${
+                  projectModalMode === "save" ? "primary-indigo" : ""
+                }`}
+                style={{ height: "28px" }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsAddOrderMenuOpen(false);
+                  setProjectModalMode((m) => (m === "save" ? null : "save"));
+                }}
+                title="현재 예배 순서와 배경 설정을 projects 폴더 또는 파일로 저장합니다"
+              >
+                예배 저장
+              </button>
+              <button
+                type="button"
+                className={`btn-pill ${
+                  projectModalMode === "load" ? "primary-indigo" : ""
+                }`}
+                style={{ height: "28px" }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsAddOrderMenuOpen(false);
+                  void refreshSavedProjects();
+                  setProjectModalMode((m) => (m === "load" ? null : "load"));
+                }}
+                title="저장된 예배 프로젝트 목록 또는 외부 .radiant.json 파일을 불러옵니다"
+              >
+                예배 불러오기
+              </button>
             </div>
-          </header>
-            </>
-          )}
+          </div>
+        </aside>
 
-          {/* Main Split Workspace — Center Stage (1fr) | Right Inspector (348px) */}
+        {/* CENTER STAGE + RIGHT BROADCAST MONITOR & CONTROLS */}
+        <div className="linear-main-area">
           <div className="console-workspace">
             {/* CENTER STAGE COLUMN */}
             {activeMainTab === "update" ? (
               renderUpdateCenterTab()
             ) : (
             <div className="left-column">
-              {/* Linear Section Group Continuous Scroll */}
-              <div className="pro-unified-scroll">
-                {visibleDeckGroups.map((deckGroup, deckIdx) => {
-                  const groupSlides = deckGroup.slides.filter((s) => {
-                    if (!searchQuery.trim()) return true;
-                    const q = searchQuery.toLowerCase();
-                    return (
-                      s.lyric_text.toLowerCase().includes(q) ||
-                      s.section_tag.toLowerCase().includes(q) ||
-                      deckGroup.title.toLowerCase().includes(q) ||
-                      deckGroup.category.toLowerCase().includes(q)
-                    );
-                  });
+              {/* Row A: Section Title, Focused/Continuous Toggle & Compact Utility Actions */}
+              <div className="broadcast-stage-topbar">
+                <div className="broadcast-stage-topbar-left">
+                  <span className="broadcast-stage-heading">
+                    슬라이드 라이브 덱
+                  </span>
 
-                  const isGroupActive = deckGroup.id === activeDeck.id;
-                  const catMeta = getCategoryBadgeMeta(deckGroup.category);
-                  const sectionBgItem = mediaBin.find(
-                    (m) => m.id === deckGroup.backgroundMediaId
-                  );
-
-                  return (
-                    <div
-                      key={deckGroup.id}
-                      data-section-group-id={deckGroup.id}
-                      className={`pro-section-group ${
-                        isGroupActive ? "is-active-section" : ""
+                  <div
+                    className="segmented-group"
+                    title="[집중 보기]: 선택한 현재 순서만 크게 표시 · [전체 연속]: 예배 전체 순서를 연속 스크롤로 표시"
+                  >
+                    <button
+                      type="button"
+                      className={`seg-btn ${
+                        isFocusedDeckView && !searchQuery.trim()
+                          ? "is-selected"
+                          : ""
                       }`}
+                      onClick={() => {
+                        if (searchQuery.trim()) setSearchQuery("");
+                        setFocusedDeckViewMode(true);
+                      }}
                     >
-                      {/* Linear Group Band Header */}
-                      <div
-                        className="pro-section-header"
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setContextMenuState(null);
-                          setDeckContextMenuState({
-                            x: e.clientX,
-                            y: e.clientY,
-                            deckId: deckGroup.id,
-                          });
-                        }}
+                      집중 보기
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${
+                        !isFocusedDeckView || Boolean(searchQuery.trim())
+                          ? "is-selected"
+                          : ""
+                      }`}
+                      onClick={() => setFocusedDeckViewMode(false)}
+                    >
+                      전체 연속
+                    </button>
+                  </div>
+
+                  <span className="linear-view-count">
+                    {isFocusedDeckView && !searchQuery.trim()
+                      ? `${activeDeck.slides.length} 슬라이드`
+                      : `${visibleDeckGroups.length}순서 · ${totalSlidesCount}장`}
+                  </span>
+
+                  {selectedSlideIds.length > 1 && (
+                    <button
+                      type="button"
+                      className="mini-slot-btn"
+                      style={{
+                        height: "24px",
+                        padding: "0 8px",
+                        color: "var(--on-air-red)",
+                        borderColor: "var(--on-air-red-border)",
+                        backgroundColor: "var(--on-air-red-soft)",
+                      }}
+                      onClick={() =>
+                        handleDeleteMultipleSlides(selectedSlideIds)
+                      }
+                      title="Shift / Ctrl 키로 다중 선택된 슬라이드들을 한 번에 삭제합니다"
+                    >
+                      선택 {selectedSlideIds.length}장 삭제
+                    </button>
+                  )}
+                </div>
+
+                <div className="broadcast-stage-topbar-right">
+                  <button
+                    type="button"
+                    className="btn-pill sage-accent"
+                    style={{ height: "25px", padding: "0 9px" }}
+                    onClick={() => handleAddSingleSlide(activeDeck.id)}
+                    title="현재 순서에 새 슬라이드를 추가하고 편집 창을 엽니다"
+                  >
+                    + 슬라이드
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-pill"
+                    style={{ height: "25px", padding: "0 9px" }}
+                    onClick={() => handleInsertBlankSlide(activeDeck.id)}
+                    title="자막 없이 배경만 송출하는 여백/간주 빈 슬라이드를 추가합니다"
+                  >
+                    + 빈 슬라이드
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-pill"
+                    style={{ height: "25px", padding: "0 9px" }}
+                    onClick={() => {
+                      const targetId =
+                        activeSlideId !== null &&
+                        activeDeck.slides.some((s) => s.id === activeSlideId)
+                          ? activeSlideId
+                          : activeDeck.slides[0]?.id;
+                      if (targetId !== undefined) {
+                        openSlideEditorWindow(targetId);
+                      }
+                    }}
+                    title="독립 슬라이드 편집 창 열기 (실시간 송출과 분리된 안전 편집)"
+                  >
+                    <BroadcastEditPencilSvg size={11} />
+                    <span>슬라이드 편집</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`btn-pill ${
+                      isEditingDeckMeta ? "primary-indigo" : ""
+                    }`}
+                    style={{ height: "25px", padding: "0 9px" }}
+                    onClick={() => setIsEditingDeckMeta((v) => !v)}
+                    title="현재 순서 제목 · 분류 · 전용 배경 설정"
+                  >
+                    <StudioSlidersSvg size={12} />
+                    <span>순서 설정</span>
+                  </button>
+
+                  <select
+                    className="compact-select"
+                    style={{
+                      height: "25px",
+                      padding: "0 7px",
+                      fontSize: "10.5px",
+                      borderColor:
+                        autoAdvanceSec > 0
+                          ? "var(--broadcast-cyan)"
+                          : "var(--border-warm-strong)",
+                      color:
+                        autoAdvanceSec > 0
+                          ? "var(--accent-text)"
+                          : "var(--text-main)",
+                      fontWeight: autoAdvanceSec > 0 ? 700 : 600,
+                    }}
+                    value={autoAdvanceSec}
+                    onChange={(e) => {
+                      const sec = Number(e.target.value) || 0;
+                      setAutoAdvanceSec(sec);
+                      showProjectToast(
+                        sec > 0
+                          ? `[자동 넘김] 현재 순서 슬라이드를 ${sec}초 간격으로 순환 송출합니다.`
+                          : "[자동 넘김 해제] 수동 송출 모드로 전환되었습니다."
+                      );
+                    }}
+                    title="광고·환영·기도문 슬라이드 자동 넘김 타이머"
+                  >
+                    <option value={0}>자동 넘김 꺼짐</option>
+                    <option value={3}>자동 넘김 3초</option>
+                    <option value={5}>자동 넘김 5초</option>
+                    <option value={7}>자동 넘김 7초</option>
+                    <option value={10}>자동 넘김 10초</option>
+                    <option value={15}>자동 넘김 15초</option>
+                  </select>
+
+                  <div className="studio-icon-pair">
+                    <button
+                      type="button"
+                      className="studio-icon-btn"
+                      style={{ width: "25px", height: "25px" }}
+                      disabled={undoCount === 0}
+                      onClick={handleUndoDecks}
+                      aria-label="실행 취소"
+                      title={`실행 취소 (단축키: Ctrl+Z · ${undoCount}단계 가능)`}
+                    >
+                      <StudioUndoSvg size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="studio-icon-btn"
+                      style={{ width: "25px", height: "25px" }}
+                      disabled={redoCount === 0}
+                      onClick={handleRedoDecks}
+                      aria-label="다시 실행"
+                      title={`다시 실행 (단축키: Ctrl+Y · ${redoCount}단계 가능)`}
+                    >
+                      <StudioRedoSvg size={13} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Row B: Active Order Banner & Interactive Quick-Style Summary Bar */}
+              {(() => {
+                const activeCatMeta = getCategoryBadgeMeta(activeDeck.category);
+                const activeDeckBgItem = mediaBin.find(
+                  (m) => m.id === activeDeck.backgroundMediaId
+                );
+                return (
+                  <div className="broadcast-order-banner">
+                    <div className="broadcast-banner-left">
+                      <span className={`pro-cat-badge ${activeCatMeta.cssClass}`}>
+                        {activeDeck.category}
+                      </span>
+                      <span
+                        className="broadcast-banner-order-title"
+                        title={`현재 ${activeDeck.category}: ${activeDeck.title} (더블클릭하여 순서 제목·배경 설정)`}
+                        onDoubleClick={() => setIsEditingDeckMeta((v) => !v)}
                       >
-                        <div className="pro-section-header-left">
-                          <span
-                            className={`linear-status-circle ${
-                              isGroupActive &&
-                              (!isTextCleared ||
-                                (activePlaybackRole === "foreground" &&
-                                  activeMediaKind === "video"))
-                                ? "is-active"
-                                : ""
-                            }`}
-                            title={
-                              isGroupActive &&
-                              (!isTextCleared ||
-                                (activePlaybackRole === "foreground" &&
-                                  activeMediaKind === "video"))
-                                ? "현재 ON AIR 송출 중인 순서"
-                                : "대기 중인 순서"
-                            }
-                          />
-                          <span className={`pro-cat-badge ${catMeta.cssClass}`}>
-                            {deckIdx + 1}. {deckGroup.category}
-                          </span>
-                          <span
-                            className="pro-section-title"
-                            style={{ cursor: "pointer" }}
-                            onClick={() => handleSelectDeck(deckGroup)}
-                            onDoubleClick={() => {
-                              setActiveDeckId(deckGroup.id);
-                              setIsEditingDeckMeta((v) => !v);
-                            }}
-                            title="클릭: 이 섹션 송출 · 우클릭: 섹션 삭제/정렬 메뉴 · 더블클릭: 섹션 이름/순서 편집"
-                          >
-                            {deckGroup.title}
-                          </span>
-                          <span className="deck-count-badge">
-                            {deckGroup.slides.length}장
-                          </span>
-                        </div>
+                        현재 {activeDeck.category}: {activeDeck.title}
+                      </span>
 
-                        <div className="pro-section-header-right">
-                          {selectedSlideIds.length > 1 &&
-                            deckGroup.slides.some((s) =>
-                              selectedSlideIds.includes(s.id)
-                            ) && (
-                              <button
-                                type="button"
-                                className="mini-slot-btn"
-                                style={{
-                                  height: "22px",
-                                  padding: "0 6px",
-                                  color: "var(--on-air-red)",
-                                  borderColor: "var(--on-air-red-border)",
-                                  backgroundColor: "var(--on-air-red-soft)",
-                                  flexShrink: 0,
-                                }}
-                                onClick={() =>
-                                  handleDeleteMultipleSlides(selectedSlideIds)
-                                }
-                                title="Shift / Ctrl 키로 다중 선택된 슬라이드들을 한 번에 삭제합니다"
-                              >
-                                선택 {selectedSlideIds.length}장 삭제
-                              </button>
-                            )}
-                          {/* Independent Per-Deck Alignment Selector */}
-                          <select
-                            className="compact-select"
-                            style={{
-                              height: "22px",
-                              fontSize: "10.5px",
-                              padding: "0 5px",
-                            }}
-                            value={deckGroup.textAlign || textAlign || "center"}
-                            onChange={(e) =>
-                              handleDeckStylePatch(
-                                deckGroup.id,
-                                {
-                                  textAlign: e.target.value as
-                                    | "center"
-                                    | "left"
-                                    | "right",
-                                },
-                                true,
-                                true
-                              )
-                            }
-                            title="이 덱(섹션) 전용 글자 가로 정렬 (다른 덱에는 영향을 주지 않고 이 덱에만 독립 적용됩니다)"
-                          >
-                            <option value="center">정렬·중앙</option>
-                            <option value="left">정렬·좌측</option>
-                            <option value="right">정렬·우측</option>
-                          </select>
+                      <div
+                        className="pro-bg-cue-pill"
+                        title="현재 순서 전용 배경 미디어 (변경 시 이 순서에만 저장되며 현재 실시간 송출 배경에는 영향을 주지 않습니다)"
+                      >
+                        <VisualMediaCueThumb
+                          media={activeDeckBgItem}
+                          width={32}
+                          height={18}
+                          className="section-bg-visual-box"
+                        />
+                        <select
+                          className="compact-select"
+                          style={{
+                            height: "20px",
+                            fontSize: "10.5px",
+                            padding: "0 4px",
+                            maxWidth: "126px",
+                            border: "none",
+                            background: "transparent",
+                            fontWeight: 600,
+                          }}
+                          value={activeDeck.backgroundMediaId || ""}
+                          onChange={(e) =>
+                            handleAssignDeckBackground(
+                              activeDeck.id,
+                              e.target.value || null
+                            )
+                          }
+                        >
+                          <option value="">이전 배경 유지</option>
+                          {mediaBin.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {stripMediaFileExt(m.name)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
 
-                          {/* Compact Section Background Cue Selector */}
-                          <div
-                            className="pro-bg-cue-pill"
-                            title="이 섹션에 예약된 전용 배경 (변경 시 덱에만 저장되며 현재 실시간 송출 배경에는 영향을 주지 않습니다)"
-                          >
-                            <VisualMediaCueThumb
-                              media={sectionBgItem}
-                              width={36}
-                              height={18}
-                              className="section-bg-visual-box"
-                            />
-                            <select
-                              className="compact-select"
-                              style={{
-                                height: "20px",
-                                fontSize: "10.5px",
-                                padding: "0 4px",
-                                maxWidth: "130px",
-                                border: "none",
-                                background: "transparent",
-                                fontWeight: 600,
-                              }}
-                              value={deckGroup.backgroundMediaId || ""}
-                              onChange={(e) =>
-                                handleAssignDeckBackground(
-                                  deckGroup.id,
-                                  e.target.value || null
-                                )
-                              }
-                            >
-                              <option value="">이전 배경 유지</option>
-                              {mediaBin.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.name}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <button
-                            type="button"
-                            className="mini-slot-btn primary"
-                            style={{ flexShrink: 0 }}
-                            onClick={() => handleAddSingleSlide(deckGroup.id)}
-                          >
-                            + 슬라이드
-                          </button>
-
-                          <button
-                            type="button"
-                            className="mini-slot-btn"
-                            style={{ flexShrink: 0 }}
-                            title="자막 없이 배경만 송출하는 여백/간주 슬라이드를 추가합니다"
-                            onClick={() => handleInsertBlankSlide(deckGroup.id)}
-                          >
-                            + 빈 슬라이드
-                          </button>
-
-                          {decks.length > 1 && (
-                            <button
-                              type="button"
-                              className="studio-icon-btn"
-                              style={{ width: "22px", height: "22px" }}
-                              title="이 순서 삭제"
-                              aria-label="이 순서 삭제"
-                              onClick={() =>
-                                handleDeleteActiveDeck(deckGroup.id)
-                              }
-                            >
-                              <WinCloseSvg size={10} />
-                            </button>
+                    <div className="broadcast-banner-style-strip">
+                      <div
+                        className="broadcast-style-chip"
+                        title="송출 자막 글꼴 빠른 선택"
+                      >
+                        <span>글꼴:</span>
+                        <select
+                          style={{ maxWidth: "102px" }}
+                          value={toolbarEffectiveStyle.fontFamily}
+                          onChange={(e) =>
+                            handleToolbarStylePatch({
+                              fontFamily: e.target.value,
+                            })
+                          }
+                        >
+                          {!allFontOptions.some(
+                            (f) => f.id === toolbarEffectiveStyle.fontFamily
+                          ) && (
+                            <option value={toolbarEffectiveStyle.fontFamily}>
+                              {extractPrimaryFontDisplayName(
+                                toolbarEffectiveStyle.fontFamily
+                              )}
+                            </option>
                           )}
+                          {allFontOptions.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.shortLabel}
+                            </option>
+                          ))}
+                        </select>
+                        <label
+                          style={{
+                            cursor: "pointer",
+                            color: "var(--accent-text)",
+                            fontWeight: 700,
+                            fontSize: "10px",
+                            paddingLeft: "2px",
+                          }}
+                          title="내 PC 폰트 파일(.ttf, .otf, .woff, .woff2) 추가"
+                        >
+                          +폰트
+                          <input
+                            type="file"
+                            accept=".ttf,.otf,.woff,.woff2"
+                            onChange={(e) => handleImportFontFile(e)}
+                            style={{ display: "none" }}
+                          />
+                        </label>
+                      </div>
+
+                      <div
+                        className="broadcast-style-chip"
+                        title="자막 글자 크기 빠른 조절 (30 ~ 90)"
+                      >
+                        <span>크기:</span>
+                        <div className="broadcast-size-stepper">
+                          <button
+                            type="button"
+                            className="broadcast-step-btn"
+                            onClick={() =>
+                              handleToolbarStylePatch({
+                                fontSize: Math.max(
+                                  30,
+                                  toolbarEffectiveStyle.fontSize - 2
+                                ),
+                              })
+                            }
+                            title="글자 크기 줄이기"
+                          >
+                            -
+                          </button>
+                          <span
+                            style={{
+                              color: "var(--text-main)",
+                              fontWeight: 800,
+                              minWidth: "18px",
+                              textAlign: "center",
+                            }}
+                          >
+                            {toolbarEffectiveStyle.fontSize}
+                          </span>
+                          <button
+                            type="button"
+                            className="broadcast-step-btn"
+                            onClick={() =>
+                              handleToolbarStylePatch({
+                                fontSize: Math.min(
+                                  90,
+                                  toolbarEffectiveStyle.fontSize + 2
+                                ),
+                              })
+                            }
+                            title="글자 크기 키우기"
+                          >
+                            +
+                          </button>
                         </div>
                       </div>
 
-                      {/* Section Slide Cue Cards Grid — Zero-Collision Header & Footer */}
-                      <div className="pro-section-grid">
-                        {groupSlides.map((slide, index) => {
-                          const isVideoCueCard = Boolean(slide.isVideoCue);
-                          const isLive = isVideoCueCard
-                            ? activeSlideId === slide.id &&
-                              activePlaybackRole === "foreground" &&
-                              activeMediaId !== null
-                            : activeSlideId === slide.id && !isTextCleared;
-                          const isMultiSelectedSlide =
-                            selectedSlideIds.length > 1 &&
-                            selectedSlideIds.includes(slide.id);
-                          const isEditing = !!editingSlideIds[slide.id];
-                          const isDragging = draggingSlideId === slide.id;
-                          const isDragOver = dragOverSlideId === slide.id;
-                          const tagClass = getTagPastelClass(slide.section_tag);
+                      <div
+                        className="broadcast-style-chip"
+                        title="슬라이드 자막 전환 효과"
+                      >
+                        <select
+                          value={toolbarEffectiveStyle.transitionType}
+                          onChange={(e) =>
+                            handleToolbarStylePatch({
+                              transitionType: e.target.value,
+                            })
+                          }
+                        >
+                          {TRANSITION_OPTIONS.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.label}
+                              {t.id !== "cut"
+                                ? ` ${(
+                                    toolbarEffectiveStyle.transitionDurationSec ??
+                                    0.35
+                                  ).toFixed(2)}s`
+                                : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-                          const slideCustomBg = slide.backgroundMediaId
-                            ? mediaBin.find(
-                                (m) => m.id === slide.backgroundMediaId
-                              )
-                            : null;
-                          const effectiveSlideBg =
-                            slideCustomBg || sectionBgItem;
-                          const slideEff = resolveSlideEffectiveStyle(
-                            slide,
-                            deckGroup
+                      <button
+                        type="button"
+                        className={`toolbar-plate-trigger-btn ${
+                          toolbarActivePlatePreset ? "is-active" : ""
+                        }`}
+                        style={{ height: "26px", maxWidth: "178px" }}
+                        onClick={() => openSubtitlePlateStudio("presets")}
+                        title={
+                          toolbarActivePlatePreset
+                            ? `현재 자막배경: ${toolbarActivePlatePreset.name} (${toolbarEffectiveStyle.boxOpacityPct}%) — 클릭하여 변경`
+                            : "방송급 자막배경 10종 및 투명 PNG 자막바 스튜디오 열기"
+                        }
+                      >
+                        <span
+                          className="plate-color-chip-duo"
+                          style={{
+                            background: toolbarActivePlatePreset
+                              ? `linear-gradient(180deg, ${toolbarActivePlatePreset.topHex} 0%, ${toolbarActivePlatePreset.topHex} 50%, ${toolbarActivePlatePreset.bottomHex} 50%, ${toolbarActivePlatePreset.bottomHex} 100%)`
+                              : "linear-gradient(180deg, #1F134C 0%, #1F134C 50%, #32216B 50%, #32216B 100%)",
+                            borderColor:
+                              toolbarActivePlatePreset?.accentHex || "#D4B46A",
+                          }}
+                        />
+                        <span className="toolbar-plate-trigger-label">
+                          {toolbarActivePlatePreset
+                            ? toolbarActivePlatePreset.shortName
+                            : toolbarEffectiveStyle.boxStyle === "none"
+                              ? "자막배경 투명"
+                              : "기본 와이드"}{" "}
+                          · {toolbarEffectiveStyle.boxOpacityPct}%
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`btn-pill ${
+                          isStyleDetailOpen ? "primary-indigo" : ""
+                        }`}
+                        style={{ height: "26px", padding: "0 9px" }}
+                        onClick={() => setIsStyleDetailOpen((v) => !v)}
+                        title="적용 범위 · 배경 불투명도 · 세로 위치 · 가로 정렬 · 글자 색상 · 테두리 상세 설정"
+                      >
+                        <span>스타일 상세</span>
+                        <BroadcastChevronSvg open={isStyleDetailOpen} size={11} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Expandable Full Style Detail Drawer (Preserves 100% of Style Controls) */}
+              {isStyleDetailOpen && (
+                <div className="broadcast-style-detail-drawer">
+                  <div
+                    className="segmented-group"
+                    title="스타일 적용 범위: [전체 기본] 예배 전체 · [순서 적용] 현재 순서 · [슬라이드별] 선택한 슬라이드"
+                  >
+                    <button
+                      type="button"
+                      className={`seg-btn ${
+                        toolbarStyleScope === "global" ? "is-selected" : ""
+                      }`}
+                      onClick={() => setToolbarStyleScope("global")}
+                    >
+                      전체 기본
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${
+                        toolbarStyleScope === "deck" ? "is-selected" : ""
+                      }`}
+                      onClick={() => setToolbarStyleScope("deck")}
+                    >
+                      순서 적용
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${
+                        toolbarStyleScope === "slide" ? "is-selected" : ""
+                      }`}
+                      onClick={() => setToolbarStyleScope("slide")}
+                    >
+                      슬라이드별
+                    </button>
+                  </div>
+
+                  <div className="control-pill">
+                    <span className="mono-tag">
+                      크기 {toolbarEffectiveStyle.fontSize}
+                    </span>
+                    <input
+                      type="range"
+                      min={30}
+                      max={90}
+                      value={toolbarEffectiveStyle.fontSize}
+                      onChange={(e) =>
+                        handleToolbarStylePatch({
+                          fontSize: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="control-pill">
+                    <span className="mono-tag">
+                      배경 {toolbarEffectiveStyle.boxOpacityPct}%
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={toolbarEffectiveStyle.boxOpacityPct}
+                      onChange={(e) =>
+                        handleToolbarStylePatch({
+                          boxOpacityPct: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+
+                  {toolbarEffectiveStyle.transitionType !== "cut" && (
+                    <select
+                      className="compact-select"
+                      style={{ width: "68px", padding: "0 6px" }}
+                      value={Number(
+                        (
+                          toolbarEffectiveStyle.transitionDurationSec ?? 0.35
+                        ).toFixed(2)
+                      )}
+                      onChange={(e) => {
+                        const sec = Number(e.target.value);
+                        setTransitionDurationSec(sec);
+                        handleToolbarStylePatch({ transitionDurationSec: sec });
+                      }}
+                      title="전환 시간(초)"
+                    >
+                      <option value={0.15}>0.15초</option>
+                      <option value={0.25}>0.25초</option>
+                      <option value={0.35}>0.35초</option>
+                      <option value={0.5}>0.50초</option>
+                      <option value={0.7}>0.70초</option>
+                      <option value={1.0}>1.00초</option>
+                      <option value={1.5}>1.50초</option>
+                      <option value={2.0}>2.00초</option>
+                    </select>
+                  )}
+
+                  <div className="segmented-group" title="자막 세로 위치">
+                    {(
+                      [
+                        { id: "bottom", label: "하단" },
+                        { id: "center", label: "중앙" },
+                        { id: "top", label: "상단" },
+                      ] as const
+                    ).map((pos) => (
+                      <button
+                        key={pos.id}
+                        type="button"
+                        className={`seg-btn ${
+                          toolbarEffectiveStyle.positionAlign === pos.id
+                            ? "is-selected"
+                            : ""
+                        }`}
+                        onClick={() =>
+                          handleToolbarStylePatch({ positionAlign: pos.id })
+                        }
+                      >
+                        {pos.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div
+                    className="segmented-group"
+                    title="기본 박스 형태 (선택 시 디자이너 자막배경을 해제하고 기본 형태로 전환)"
+                  >
+                    {(
+                      [
+                        { id: "full-bar", label: "와이드" },
+                        { id: "rounded", label: "박스" },
+                        { id: "none", label: "투명" },
+                      ] as const
+                    ).map((bs) => (
+                      <button
+                        key={bs.id}
+                        type="button"
+                        className={`seg-btn ${
+                          !toolbarEffectiveStyle.subtitlePlateId &&
+                          toolbarEffectiveStyle.boxStyle === bs.id
+                            ? "is-selected"
+                            : ""
+                        }`}
+                        onClick={() =>
+                          handleApplySubtitlePlateChoice(null, {
+                            classicBoxStyle: bs.id,
+                            silentToast: true,
+                          })
+                        }
+                      >
+                        {bs.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <select
+                    className="compact-select"
+                    style={{ padding: "0 6px" }}
+                    value={toolbarEffectiveStyle.textAlign}
+                    onChange={(e) =>
+                      handleToolbarStylePatch({
+                        textAlign: e.target.value as
+                          | "center"
+                          | "left"
+                          | "right",
+                      })
+                    }
+                    title="글자 가로 정렬"
+                  >
+                    <option value="center">정렬·중앙</option>
+                    <option value="left">정렬·좌측</option>
+                    <option value="right">정렬·우측</option>
+                  </select>
+
+                  <select
+                    className="compact-select"
+                    style={{ padding: "0 6px" }}
+                    value={toolbarEffectiveStyle.strokeWidth}
+                    onChange={(e) =>
+                      handleToolbarStylePatch({
+                        strokeWidth: Number(e.target.value),
+                      })
+                    }
+                    title="글자 외곽선 테두리 두께"
+                  >
+                    <option value={0}>테두리 없음</option>
+                    <option value={1.5}>테두리 기본</option>
+                    <option value={2.6}>테두리 굵게</option>
+                  </select>
+
+                  <div className="color-swatch-group" title="자막 글자 색상">
+                    {TEXT_COLOR_SWATCHES.map((sw) => (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        className={`swatch-dot ${
+                          toolbarEffectiveStyle.textColor === sw.hex
+                            ? "is-selected"
+                            : ""
+                        }`}
+                        style={{ backgroundColor: sw.hex }}
+                        title={sw.label}
+                        onClick={() =>
+                          handleToolbarStylePatch({ textColor: sw.hex })
+                        }
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Inline Video Order Creator Drawer */}
+              {isVideoOrderPickerOpen && (
+                <div className="deck-edit-inline-bar" style={{ margin: "4px 14px", borderRadius: "8px", border: "1px solid var(--cue-amber-border)" }}>
+                  <span
+                    className="pro-cat-badge cat-video"
+                    style={{ flexShrink: 0 }}
+                  >
+                    영상 순서 추가
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-pill primary-indigo"
+                    style={{ height: "24px", padding: "0 10px" }}
+                    onClick={() =>
+                      handlePickLocalVideoFiles({ createVideoOrderAfter: true })
+                    }
+                  >
+                    + 내 PC 동영상 파일 선택
+                  </button>
+                  {mediaBin.some((m) => m.mediaKind === "video") && (
+                    <>
+                      <span className="toolbar-divider" />
+                      <span className="mono-tag" style={{ flexShrink: 0 }}>
+                        보관함 영상:
+                      </span>
+                      <select
+                        className="compact-select"
+                        style={{ maxWidth: "200px", height: "24px" }}
+                        value={selectedBinVideoForOrder}
+                        onChange={(e) =>
+                          setSelectedBinVideoForOrder(e.target.value)
+                        }
+                      >
+                        {mediaBin
+                          .filter((m) => m.mediaKind === "video")
+                          .map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name} ({v.sizeMb})
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn-pill sage-accent"
+                        style={{ height: "24px", padding: "0 9px" }}
+                        onClick={() => {
+                          const chosen = mediaBin.find(
+                            (m) => m.id === selectedBinVideoForOrder
                           );
+                          if (chosen) {
+                            createVideoOrderFromMediaItems([chosen], false);
+                          }
+                        }}
+                      >
+                        + 영상 순서 생성
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-pill"
+                        style={{ height: "24px", padding: "0 9px" }}
+                        onClick={() => {
+                          const chosen = mediaBin.find(
+                            (m) => m.id === selectedBinVideoForOrder
+                          );
+                          if (chosen) {
+                            createVideoOrderFromMediaItems([chosen], true);
+                          }
+                        }}
+                      >
+                        생성 후 즉시 송출
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="mini-slot-btn"
+                    style={{ marginLeft: "auto", flexShrink: 0 }}
+                    onClick={() => setIsVideoOrderPickerOpen(false)}
+                  >
+                    닫기
+                  </button>
+                </div>
+              )}
 
+              {/* Live Stage Countdown & Emergency Notice Overlay Bar */}
+              {isStageOverlayBarOpen && (
+                <div className="stage-overlay-inline-bar">
+                  <div className="stage-overlay-control-group">
+                    <span
+                      className="mono-tag"
+                      style={{
+                        color: "var(--text-main)",
+                        fontWeight: 700,
+                        flexShrink: 0,
+                      }}
+                    >
+                      카운트다운
+                    </span>
+                    <input
+                      type="text"
+                      className="studio-input"
+                      style={{
+                        flex: "1 1 130px",
+                        minWidth: "100px",
+                        maxWidth: "180px",
+                        height: "24px",
+                        padding: "0 7px",
+                        fontSize: "11px",
+                      }}
+                      value={countdownLabelInput}
+                      onChange={(e) => setCountdownLabelInput(e.target.value)}
+                      placeholder="예배 시작 카운트다운"
+                    />
+                    <button
+                      type="button"
+                      className="mini-slot-btn"
+                      style={{ height: "24px", flexShrink: 0 }}
+                      onClick={() => handleStartCountdownTimer(3)}
+                    >
+                      3분
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-slot-btn"
+                      style={{ height: "24px", flexShrink: 0 }}
+                      onClick={() => handleStartCountdownTimer(5)}
+                    >
+                      5분
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-slot-btn"
+                      style={{ height: "24px", flexShrink: 0 }}
+                      onClick={() => handleStartCountdownTimer(10)}
+                    >
+                      10분
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={180}
+                      className="studio-input"
+                      style={{
+                        width: "44px",
+                        height: "24px",
+                        padding: "0 4px",
+                        fontSize: "11px",
+                        textAlign: "center",
+                        flexShrink: 0,
+                      }}
+                      value={countdownMinutesInput}
+                      onChange={(e) =>
+                        setCountdownMinutesInput(
+                          Math.max(
+                            1,
+                            Math.min(180, Number(e.target.value) || 1)
+                          )
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="mini-slot-btn primary"
+                      style={{ height: "24px", padding: "0 8px", flexShrink: 0 }}
+                      onClick={() =>
+                        handleStartCountdownTimer(countdownMinutesInput)
+                      }
+                    >
+                      타이머 송출
+                    </button>
+                    {stageOverlay.isCountdownActive && (
+                      <>
+                        <span
+                          className="live-dot-badge is-on-air"
+                          style={{
+                            height: "24px",
+                            padding: "0 6px",
+                            flexShrink: 0,
+                          }}
+                        >
+                          <span className="on-air-red-dot is-active" />
+                          <span>
+                            {formatCountdownMmSs(
+                              (stageOverlay.countdownTargetEpochMs ??
+                                overlayNowEpochMs) - overlayNowEpochMs
+                            )}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          className="mini-slot-btn"
+                          style={{ height: "24px", flexShrink: 0 }}
+                          onClick={handleStopCountdownTimer}
+                        >
+                          정지
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="stage-overlay-control-group">
+                    <span
+                      className="mono-tag"
+                      style={{
+                        color: "var(--text-main)",
+                        fontWeight: 700,
+                        flexShrink: 0,
+                      }}
+                    >
+                      긴급 공지
+                    </span>
+                    <input
+                      type="text"
+                      className="studio-input"
+                      style={{
+                        flex: "1 1 120px",
+                        minWidth: 0,
+                        height: "24px",
+                        padding: "0 8px",
+                        fontSize: "11px",
+                      }}
+                      value={noticeTextInput}
+                      onChange={(e) => setNoticeTextInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleToggleNoticeBanner(true);
+                        }
+                      }}
+                      placeholder="긴급 안내 문구 입력 (예: 12가 3456 차량 이동 주차 바랍니다)"
+                    />
+                    <button
+                      type="button"
+                      className="mini-slot-btn"
+                      style={{ height: "24px", flexShrink: 0 }}
+                      onClick={() =>
+                        setNoticeTextInput(
+                          "차량 이동 안내: 이중 주차된 차량 차주분께서는 지금 이동 주차를 부탁드립니다."
+                        )
+                      }
+                    >
+                      차량 안내
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-slot-btn"
+                      style={{ height: "24px", flexShrink: 0 }}
+                      onClick={() =>
+                        setNoticeTextInput(
+                          "예배 안내: 잠시 후 예배가 시작됩니다. 휴대폰은 진동이나 무음으로 전환해 주시기 바랍니다."
+                        )
+                      }
+                    >
+                      예배 안내
+                    </button>
+                    <button
+                      type="button"
+                      className={`mini-slot-btn ${
+                        stageOverlay.isNoticeActive ? "" : "primary"
+                      }`}
+                      style={{ height: "24px", padding: "0 8px", flexShrink: 0 }}
+                      onClick={() => handleToggleNoticeBanner()}
+                    >
+                      {stageOverlay.isNoticeActive ? "공지 끄기" : "공지 송출"}
+                    </button>
+                    {(stageOverlay.isCountdownActive ||
+                      stageOverlay.isNoticeActive) && (
+                      <button
+                        type="button"
+                        className="mini-slot-btn"
+                        style={{
+                          height: "24px",
+                          flexShrink: 0,
+                          color: "var(--on-air-red)",
+                          borderColor: "var(--on-air-red-border)",
+                        }}
+                        onClick={handleClearStageOverlays}
+                        title="단축키: F2"
+                      >
+                        숨김 (F2)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="studio-icon-btn"
+                      style={{ flexShrink: 0 }}
+                      onClick={() => setIsStageOverlayBarOpen(false)}
+                      aria-label="타이머·공지 바 접기"
+                    >
+                      <WinCloseSvg size={10} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Inline Active Order Title, Category & Background Editor */}
+              {isEditingDeckMeta && (
+                <div className="deck-edit-inline-bar" style={{ margin: "4px 14px", borderRadius: "8px", border: "1px solid var(--accent-blue-border)" }}>
+                  <span className="mono-tag" style={{ flexShrink: 0 }}>
+                    순서 설정:
+                  </span>
+                  <select
+                    className="compact-select"
+                    value={activeDeck.category}
+                    onChange={(e) =>
+                      handleUpdateDeckMeta("category", e.target.value)
+                    }
+                  >
+                    <option value="찬양">찬양</option>
+                    <option value="경배와 찬양">경배와 찬양</option>
+                    <option value="기도">기도</option>
+                    <option value="말씀">말씀</option>
+                    <option value="광고">광고</option>
+                    <option value="영상">영상</option>
+                    <option value="특송">특송</option>
+                  </select>
+                  <input
+                    type="text"
+                    className="studio-input"
+                    style={{
+                      flex: "1 1 140px",
+                      maxWidth: "220px",
+                      height: "24px",
+                    }}
+                    value={activeDeck.title}
+                    onChange={(e) =>
+                      handleUpdateDeckMeta("title", e.target.value)
+                    }
+                    placeholder="순서 제목 입력..."
+                  />
+                  <span className="mono-tag" style={{ flexShrink: 0 }}>
+                    배경:
+                  </span>
+                  <VisualMediaCueThumb
+                    media={mediaBin.find(
+                      (m) => m.id === activeDeck.backgroundMediaId
+                    )}
+                    width={42}
+                    height={24}
+                    className="section-bg-visual-box"
+                  />
+                  <select
+                    className="compact-select"
+                    style={{ maxWidth: "180px" }}
+                    value={activeDeck.backgroundMediaId || ""}
+                    onChange={(e) =>
+                      handleAssignDeckBackground(
+                        activeDeck.id,
+                        e.target.value || null
+                      )
+                    }
+                  >
+                    <option value="">이전 배경 유지</option>
+                    {mediaBin.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="mini-slot-btn"
+                    onClick={() => handleMoveDeckStep(activeDeck.id, -1)}
+                  >
+                    위로
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-slot-btn"
+                    onClick={() => handleMoveDeckStep(activeDeck.id, 1)}
+                  >
+                    아래로
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-slot-btn"
+                    onClick={() => handleDuplicateActiveDeck(activeDeck)}
+                  >
+                    순서 복제
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-pill primary-indigo"
+                    style={{ marginLeft: "auto" }}
+                    onClick={() => setIsEditingDeckMeta(false)}
+                  >
+                    완료
+                  </button>
+                </div>
+              )}
+
+              {/* High-Legibility Color-Coded Slide Cards Area */}
+              <div className="pro-unified-scroll">
+                {(() => {
+                  const hasActiveSearch = searchQuery.trim().length > 0;
+                  const stageDeckGroups =
+                    isFocusedDeckView && !hasActiveSearch
+                      ? [activeDeck]
+                      : visibleDeckGroups;
+                  const activeDeckOrderIdx = decks.findIndex(
+                    (d) => d.id === activeDeck.id
+                  );
+                  const nextOrderDeck =
+                    isFocusedDeckView &&
+                    !hasActiveSearch &&
+                    activeDeckOrderIdx >= 0 &&
+                    activeDeckOrderIdx + 1 < decks.length
+                      ? decks[activeDeckOrderIdx + 1]
+                      : null;
+
+                  return (
+                    <>
+                      {stageDeckGroups.map((deckGroup) => {
+                        const realDeckIdx = decks.findIndex(
+                          (d) => d.id === deckGroup.id
+                        );
+                        const groupSlides = deckGroup.slides.filter((s) => {
+                          if (!hasActiveSearch) return true;
+                          const q = searchQuery.toLowerCase();
                           return (
-                            <div
-                              key={slide.id}
-                              data-slide-id={slide.id}
-                              onMouseDown={(e) => {
-                                if (e.shiftKey || e.ctrlKey || e.metaKey) {
-                                  return;
-                                }
-                                handleSlidePointerDown(slide.id, isEditing, e);
-                              }}
-                              onMouseEnter={() =>
-                                handleSlidePointerEnter(slide.id)
-                              }
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (!selectedSlideIds.includes(slide.id)) {
-                                  setSelectedSlideIds([slide.id]);
-                                  lastClickedSlideIdRef.current = slide.id;
-                                }
-                                setContextMenuState({
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  slideId: slide.id,
-                                  deckId: deckGroup.id,
-                                });
-                              }}
-                              onDoubleClick={(e) =>
-                                openSlideEditorWindow(slide.id, e)
-                              }
-                              className={`slide-card ${
-                                isVideoCueCard ? "is-video-cue" : ""
-                              } ${isLive ? "is-active" : ""} ${
-                                isMultiSelectedSlide ? "is-multi-selected" : ""
-                              } ${isDragging ? "is-dragging" : ""} ${
-                                isDragOver ? "is-drag-over" : ""
-                              }`}
-                              title="좌클릭: 즉시 송출 · Shift+클릭: 슬라이드 구간 다중 선택 · Ctrl+클릭: 개별 다중 선택 · 우클릭: 슬라이드 수정/정렬/삭제 메뉴 · 드래그: 순서 이동"
-                              onClick={(e) => {
-                                if (pointerDownSlideRef.current?.didDrag) return;
-                                if (e.shiftKey) {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  const flatVisibleSlides: SlideItem[] = [];
-                                  for (const dg of visibleDeckGroups) {
-                                    for (const gs of dg.slides) {
-                                      flatVisibleSlides.push(gs);
-                                    }
-                                  }
-                                  const anchorId =
-                                    lastClickedSlideIdRef.current ??
-                                    activeSlideId ??
-                                    slide.id;
-                                  const anchorIdx = flatVisibleSlides.findIndex(
-                                    (s) => s.id === anchorId
-                                  );
-                                  const targetIdx = flatVisibleSlides.findIndex(
-                                    (s) => s.id === slide.id
-                                  );
-                                  if (anchorIdx >= 0 && targetIdx >= 0) {
-                                    const sIdx = Math.min(anchorIdx, targetIdx);
-                                    const eIdx = Math.max(anchorIdx, targetIdx);
-                                    const rangeIds = flatVisibleSlides
-                                      .slice(sIdx, eIdx + 1)
-                                      .map((s) => s.id);
-                                    setSelectedSlideIds(rangeIds);
-                                  } else {
-                                    setSelectedSlideIds([slide.id]);
-                                  }
-                                  return;
-                                }
-                                if (e.ctrlKey || e.metaKey) {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setSelectedSlideIds((prev) => {
-                                    const base =
-                                      prev.length > 0
-                                        ? prev
-                                        : activeSlideId !== null
-                                        ? [activeSlideId]
-                                        : [];
-                                    return base.includes(slide.id)
-                                      ? base.filter((id) => id !== slide.id)
-                                      : [...base, slide.id];
-                                  });
-                                  lastClickedSlideIdRef.current = slide.id;
-                                  return;
-                                }
-                                setSelectedSlideIds([slide.id]);
-                                lastClickedSlideIdRef.current = slide.id;
-                                handleSelectSlide(slide, deckGroup);
-                              }}
-                            >
-                              {isDragOver && (
-                                <div className="drop-target-banner">
-                                  <span className="drop-target-banner-title">
-                                    여기에 놓으면 [{deckGroup.category}] #
-                                    {index + 1}번 위치로 이동
-                                  </span>
-                                </div>
-                              )}
+                            s.lyric_text.toLowerCase().includes(q) ||
+                            s.section_tag.toLowerCase().includes(q) ||
+                            deckGroup.title.toLowerCase().includes(q) ||
+                            deckGroup.category.toLowerCase().includes(q)
+                          );
+                        });
 
-                              {/* Full-Card Background Layer Applied Directly Behind Each Slide Card */}
+                        if (hasActiveSearch && groupSlides.length === 0) {
+                          return null;
+                        }
+
+                        const isGroupActive = deckGroup.id === activeDeck.id;
+                        const catMeta = getCategoryBadgeMeta(deckGroup.category);
+                        const sectionBgItem = mediaBin.find(
+                          (m) => m.id === deckGroup.backgroundMediaId
+                        );
+
+                        return (
+                          <div
+                            key={deckGroup.id}
+                            data-section-group-id={deckGroup.id}
+                            className={`pro-section-group ${
+                              isGroupActive ? "is-active-section" : ""
+                            }`}
+                            style={
+                              isFocusedDeckView && !hasActiveSearch
+                                ? { borderBottom: "none" }
+                                : undefined
+                            }
+                          >
+                            {/* Render Section Sub-Header in Continuous View or Search Mode */}
+                            {(!isFocusedDeckView || hasActiveSearch) && (
                               <div
-                                className={`slide-bg-cue-strip ${
-                                  slideCustomBg ? "is-custom-cue" : ""
-                                }`}
+                                className="pro-section-header"
+                                onContextMenu={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setContextMenuState(null);
+                                  setDeckContextMenuState({
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    deckId: deckGroup.id,
+                                  });
+                                }}
                               >
-                                <VisualMediaCueThumb
-                                  media={effectiveSlideBg}
-                                  width={320}
-                                  height={180}
-                                  className="slide-bg-visual-thumb"
-                                />
-                              </div>
-
-                              {/* Clean Top Header: ONLY [#Index] + [Tag] on Left, [LIVE] + [X] on Right (Never Collides!) */}
-                              <div className="slide-card-header">
-                                <div className="slide-card-header-left">
-                                  <span className="slide-seq-pill">
-                                    #{index + 1}
+                                <div className="pro-section-header-left">
+                                  <span
+                                    className={`linear-status-circle ${
+                                      isGroupActive &&
+                                      (!isTextCleared ||
+                                        (activePlaybackRole === "foreground" &&
+                                          activeMediaKind === "video"))
+                                        ? "is-active"
+                                        : ""
+                                    }`}
+                                    title={
+                                      isGroupActive && !isTextCleared
+                                        ? "현재 ON AIR 송출 중인 순서"
+                                        : "대기 중인 순서"
+                                    }
+                                  />
+                                  <span
+                                    className={`pro-cat-badge ${catMeta.cssClass}`}
+                                  >
+                                    {String(
+                                      (realDeckIdx >= 0 ? realDeckIdx : 0) + 1
+                                    ).padStart(2, "0")}
+                                    . {deckGroup.category}
                                   </span>
                                   <span
-                                    className={`slide-tag-badge ${tagClass}`}
-                                    title={slide.section_tag}
+                                    className="pro-section-title"
+                                    style={{ cursor: "pointer" }}
+                                    onClick={() => handleSelectDeck(deckGroup)}
+                                    onDoubleClick={() => {
+                                      setActiveDeckId(deckGroup.id);
+                                      setIsEditingDeckMeta((v) => !v);
+                                    }}
                                   >
-                                    {slide.section_tag}
+                                    {deckGroup.title}
+                                  </span>
+                                  <span className="deck-count-badge">
+                                    {deckGroup.slides.length} 슬라이드
                                   </span>
                                 </div>
 
-                                <div
-                                  className="slide-card-actions"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {isLive && (
-                                    <span className="slide-live-pill">
-                                      <span className="on-air-red-dot is-active" />
-                                      <span>ON AIR</span>
-                                    </span>
-                                  )}
-                                  {deckGroup.slides.length > 1 && (
+                                <div className="pro-section-header-right">
+                                  <select
+                                    className="compact-select"
+                                    style={{
+                                      height: "22px",
+                                      fontSize: "10.5px",
+                                      padding: "0 5px",
+                                    }}
+                                    value={
+                                      deckGroup.textAlign ||
+                                      textAlign ||
+                                      "center"
+                                    }
+                                    onChange={(e) =>
+                                      handleDeckStylePatch(
+                                        deckGroup.id,
+                                        {
+                                          textAlign: e.target.value as
+                                            | "center"
+                                            | "left"
+                                            | "right",
+                                        },
+                                        true,
+                                        true
+                                      )
+                                    }
+                                  >
+                                    <option value="center">정렬·중앙</option>
+                                    <option value="left">정렬·좌측</option>
+                                    <option value="right">정렬·우측</option>
+                                  </select>
+
+                                  <div className="pro-bg-cue-pill">
+                                    <VisualMediaCueThumb
+                                      media={sectionBgItem}
+                                      width={32}
+                                      height={18}
+                                      className="section-bg-visual-box"
+                                    />
+                                    <select
+                                      className="compact-select"
+                                      style={{
+                                        height: "20px",
+                                        fontSize: "10.5px",
+                                        padding: "0 4px",
+                                        maxWidth: "120px",
+                                        border: "none",
+                                        background: "transparent",
+                                        fontWeight: 600,
+                                      }}
+                                      value={deckGroup.backgroundMediaId || ""}
+                                      onChange={(e) =>
+                                        handleAssignDeckBackground(
+                                          deckGroup.id,
+                                          e.target.value || null
+                                        )
+                                      }
+                                    >
+                                      <option value="">이전 배경 유지</option>
+                                      {mediaBin.map((m) => (
+                                        <option key={m.id} value={m.id}>
+                                          {stripMediaFileExt(m.name)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    className="mini-slot-btn primary"
+                                    onClick={() =>
+                                      handleAddSingleSlide(deckGroup.id)
+                                    }
+                                  >
+                                    + 슬라이드
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    className="mini-slot-btn"
+                                    onClick={() =>
+                                      handleInsertBlankSlide(deckGroup.id)
+                                    }
+                                  >
+                                    + 빈 슬라이드
+                                  </button>
+
+                                  {decks.length > 1 && (
                                     <button
                                       type="button"
-                                      className="slide-hover-del-btn"
-                                      title="슬라이드 삭제"
-                                      aria-label="슬라이드 삭제"
-                                      onClick={(e) =>
-                                        handleDeleteSlide(slide.id, e)
+                                      className="studio-icon-btn"
+                                      style={{ width: "22px", height: "22px" }}
+                                      title="이 순서 삭제"
+                                      onClick={() =>
+                                        handleDeleteActiveDeck(deckGroup.id)
                                       }
                                     >
                                       <WinCloseSvg size={10} />
@@ -24544,286 +25107,545 @@ function MainOperatorConsole({
                                   )}
                                 </div>
                               </div>
+                            )}
 
-                              {isEditing ? (
-                                <div
-                                  className="slide-edit-box"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <div className="quick-tag-pills">
-                                    {QUICK_SECTION_TAGS.map((qt) => (
-                                      <button
-                                        key={qt}
-                                        type="button"
-                                        className="quick-tag-btn"
-                                        onClick={() =>
-                                          handleSlideFieldChange(
-                                            slide.id,
-                                            "section_tag",
-                                            qt
-                                          )
-                                        }
-                                      >
-                                        {qt}
-                                      </button>
-                                    ))}
-                                  </div>
-                                  <input
-                                    type="text"
-                                    className="studio-input"
-                                    value={slide.section_tag}
-                                    onChange={(e) =>
-                                      handleSlideFieldChange(
-                                        slide.id,
-                                        "section_tag",
-                                        e.target.value
-                                      )
-                                    }
-                                    placeholder="섹션 태그 (예: VERSE 1, 성경봉독)"
-                                  />
-                                  <select
-                                    className="compact-select"
-                                    style={{ width: "100%", borderRadius: "4px" }}
-                                    value={slide.backgroundMediaId || ""}
-                                    onChange={(e) =>
-                                      handleAssignSlideBackground(
-                                        deckGroup.id,
-                                        slide.id,
-                                        e.target.value || null
-                                      )
-                                    }
-                                  >
-                                    <option value="">
-                                      [기본] 슬라이드 개별 배경: 순서({deckGroup.category}) 기본 배경 따름
-                                    </option>
-                                    {mediaBin.map((m) => (
-                                      <option key={m.id} value={m.id}>
-                                        [개별] 배경 지정: {m.name}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <select
-                                    className="compact-select"
-                                    style={{ width: "100%", borderRadius: "4px" }}
-                                    value={slideEff.fontFamily}
-                                    onChange={(e) => {
-                                      const nextFont = e.target.value;
-                                      handleSlideStylePatch(
-                                        slide.id,
-                                        { fontFamily: nextFont },
-                                        true
-                                      );
-                                      flushPendingDecksPersist(true);
-                                    }}
-                                    title="이 슬라이드 자막 폰트 선택"
-                                  >
-                                    {!allFontOptions.some(
-                                      (f) => f.id === slideEff.fontFamily
-                                    ) && (
-                                      <option value={slideEff.fontFamily}>
-                                        자막 폰트:{" "}
-                                        {extractPrimaryFontDisplayName(
-                                          slideEff.fontFamily
-                                        )}{" "}
-                                        (현재 적용됨)
-                                      </option>
-                                    )}
-                                    {allFontOptions.map((f) => (
-                                      <option key={f.id} value={f.id}>
-                                        자막 폰트: {f.label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <textarea
-                                    className="studio-textarea"
-                                    style={{
-                                      fontFamily: slideEff.fontFamily,
-                                    }}
-                                    value={slide.lyric_text}
-                                    onChange={(e) =>
-                                      handleSlideFieldChange(
-                                        slide.id,
-                                        "lyric_text",
-                                        e.target.value
-                                      )
-                                    }
-                                    placeholder="실시간 자막 입력..."
-                                  />
+                            {/* Color-Coded Broadcast Slide Cards Grid */}
+                            <div className="slides-grid broadcast-slides-grid">
+                              {groupSlides.map((slide, index) => {
+                                const isVideoCueCard = Boolean(slide.isVideoCue);
+                                const isLive = isVideoCueCard
+                                  ? activeSlideId === slide.id &&
+                                    activePlaybackRole === "foreground" &&
+                                    activeMediaId !== null
+                                  : activeSlideId === slide.id && !isTextCleared;
+                                const isMultiSelectedSlide =
+                                  selectedSlideIds.length > 1 &&
+                                  selectedSlideIds.includes(slide.id);
+                                const isEditing = !!editingSlideIds[slide.id];
+                                const isDragging = draggingSlideId === slide.id;
+                                const isDragOver = dragOverSlideId === slide.id;
+                                const tagClass = getTagPastelClass(
+                                  slide.section_tag
+                                );
+                                const toneClass = getBroadcastSlideTone(
+                                  slide.section_tag,
+                                  deckGroup.category,
+                                  isVideoCueCard
+                                );
+
+                                const slideCustomBg = slide.backgroundMediaId
+                                  ? mediaBin.find(
+                                      (m) => m.id === slide.backgroundMediaId
+                                    )
+                                  : null;
+                                const effectiveSlideBg =
+                                  slideCustomBg || sectionBgItem;
+                                const slideEff = resolveSlideEffectiveStyle(
+                                  slide,
+                                  deckGroup
+                                );
+                                const hasPerSlideCustomStyle = Boolean(
+                                  slide.fontFamily ||
+                                    slide.fontSize ||
+                                    slide.textColor ||
+                                    slide.subtitlePlateId !== undefined
+                                );
+
+                                return (
                                   <div
-                                    style={{
-                                      display: "flex",
-                                      justifyContent: "space-between",
-                                      alignItems: "center",
-                                      gap: "4px",
-                                      marginTop: "2px",
+                                    key={slide.id}
+                                    data-slide-id={slide.id}
+                                    onMouseDown={(e) => {
+                                      if (
+                                        e.shiftKey ||
+                                        e.ctrlKey ||
+                                        e.metaKey
+                                      ) {
+                                        return;
+                                      }
+                                      handleSlidePointerDown(
+                                        slide.id,
+                                        isEditing,
+                                        e
+                                      );
+                                    }}
+                                    onMouseEnter={() =>
+                                      handleSlidePointerEnter(slide.id)
+                                    }
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      if (!selectedSlideIds.includes(slide.id)) {
+                                        setSelectedSlideIds([slide.id]);
+                                        lastClickedSlideIdRef.current = slide.id;
+                                      }
+                                      setContextMenuState({
+                                        x: e.clientX,
+                                        y: e.clientY,
+                                        slideId: slide.id,
+                                        deckId: deckGroup.id,
+                                      });
+                                    }}
+                                    onDoubleClick={(e) =>
+                                      openSlideEditorWindow(slide.id, e)
+                                    }
+                                    className={`slide-card ${toneClass} ${
+                                      isVideoCueCard ? "is-video-cue" : ""
+                                    } ${isLive ? "is-active" : ""} ${
+                                      isMultiSelectedSlide
+                                        ? "is-multi-selected"
+                                        : ""
+                                    } ${isDragging ? "is-dragging" : ""} ${
+                                      isDragOver ? "is-drag-over" : ""
+                                    }`}
+                                    title="클릭: 즉시 송출 · 더블클릭: 슬라이드 편집 창 · Shift/Ctrl+클릭: 다중 선택 · 우클릭: 메뉴 · 드래그: 위치 이동"
+                                    onClick={(e) => {
+                                      if (pointerDownSlideRef.current?.didDrag)
+                                        return;
+                                      if (e.shiftKey) {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        const flatVisibleSlides: SlideItem[] =
+                                          [];
+                                        for (const dg of stageDeckGroups) {
+                                          for (const gs of dg.slides) {
+                                            flatVisibleSlides.push(gs);
+                                          }
+                                        }
+                                        const anchorId =
+                                          lastClickedSlideIdRef.current ??
+                                          activeSlideId ??
+                                          slide.id;
+                                        const anchorIdx =
+                                          flatVisibleSlides.findIndex(
+                                            (s) => s.id === anchorId
+                                          );
+                                        const targetIdx =
+                                          flatVisibleSlides.findIndex(
+                                            (s) => s.id === slide.id
+                                          );
+                                        if (anchorIdx >= 0 && targetIdx >= 0) {
+                                          const sIdx = Math.min(
+                                            anchorIdx,
+                                            targetIdx
+                                          );
+                                          const eIdx = Math.max(
+                                            anchorIdx,
+                                            targetIdx
+                                          );
+                                          const rangeIds = flatVisibleSlides
+                                            .slice(sIdx, eIdx + 1)
+                                            .map((s) => s.id);
+                                          setSelectedSlideIds(rangeIds);
+                                        } else {
+                                          setSelectedSlideIds([slide.id]);
+                                        }
+                                        return;
+                                      }
+                                      if (e.ctrlKey || e.metaKey) {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setSelectedSlideIds((prev) => {
+                                          const base =
+                                            prev.length > 0
+                                              ? prev
+                                              : activeSlideId !== null
+                                                ? [activeSlideId]
+                                                : [];
+                                          return base.includes(slide.id)
+                                            ? base.filter(
+                                                (id) => id !== slide.id
+                                              )
+                                            : [...base, slide.id];
+                                        });
+                                        lastClickedSlideIdRef.current = slide.id;
+                                        return;
+                                      }
+                                      setSelectedSlideIds([slide.id]);
+                                      lastClickedSlideIdRef.current = slide.id;
+                                      handleSelectSlide(slide, deckGroup);
                                     }}
                                   >
-                                    <div style={{ display: "flex", gap: "4px" }}>
-                                      <button
-                                        type="button"
-                                        className="card-icon-btn"
-                                        onClick={(e) =>
-                                          handleDuplicateSlide(slide, e)
-                                        }
+                                    {isDragOver && (
+                                      <div className="drop-target-banner">
+                                        <span className="drop-target-banner-title">
+                                          여기에 놓으면 [{deckGroup.category}] #
+                                          {index + 1}번 위치로 이동
+                                        </span>
+                                      </div>
+                                    )}
+
+                                    {/* Video Cue Cards keep Cinema Thumbnail Preview; Lyric Cards stay Solid High-Contrast Studio Gradient */}
+                                    {isVideoCueCard && (
+                                      <div
+                                        className={`slide-bg-cue-strip ${
+                                          slideCustomBg ? "is-custom-cue" : ""
+                                        }`}
                                       >
-                                        복제
-                                      </button>
-                                      {deckGroup.slides.length > 1 && (
+                                        <VisualMediaCueThumb
+                                          media={effectiveSlideBg}
+                                          width={320}
+                                          height={180}
+                                          className="slide-bg-visual-thumb"
+                                        />
+                                      </div>
+                                    )}
+
+                                    {/* Card Header: Semantic Section Tag Pill + #Index on Left, ON AIR + Edit/Delete on Right */}
+                                    <div className="slide-card-header">
+                                      <div className="slide-card-header-left">
+                                        <span
+                                          className={`slide-tag-badge ${tagClass}`}
+                                          title={slide.section_tag}
+                                        >
+                                          {slide.section_tag || `#${index + 1}`}
+                                        </span>
+                                        <span className="slide-seq-pill">
+                                          #{index + 1}
+                                        </span>
+                                      </div>
+
+                                      <div
+                                        className="slide-card-actions"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        {isLive && (
+                                          <span className="slide-live-pill">
+                                            <span className="on-air-red-dot is-active" />
+                                            <span>ON AIR</span>
+                                          </span>
+                                        )}
                                         <button
                                           type="button"
-                                          className="card-icon-btn danger"
+                                          className="slide-hover-edit-btn"
+                                          title="슬라이드 편집 창 열기"
+                                          aria-label="슬라이드 편집"
                                           onClick={(e) =>
-                                            handleDeleteSlide(slide.id, e)
+                                            openSlideEditorWindow(slide.id, e)
                                           }
                                         >
-                                          삭제
+                                          <BroadcastEditPencilSvg size={10} />
                                         </button>
-                                      )}
+                                        {deckGroup.slides.length > 1 && (
+                                          <button
+                                            type="button"
+                                            className="slide-hover-del-btn"
+                                            title="슬라이드 삭제"
+                                            aria-label="슬라이드 삭제"
+                                            onClick={(e) =>
+                                              handleDeleteSlide(slide.id, e)
+                                            }
+                                          >
+                                            <WinCloseSvg size={10} />
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
-                                    <button
-                                      type="button"
-                                      className="btn-pill primary-indigo"
-                                      style={{ height: "22px", fontSize: "10px" }}
-                                      onClick={(e) =>
-                                        toggleEditMode(slide.id, e)
+
+                                    {isEditing ? (
+                                      <div
+                                        className="slide-edit-box"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <div className="quick-tag-pills">
+                                          {QUICK_SECTION_TAGS.map((qt) => (
+                                            <button
+                                              key={qt}
+                                              type="button"
+                                              className="quick-tag-btn"
+                                              onClick={() =>
+                                                handleSlideFieldChange(
+                                                  slide.id,
+                                                  "section_tag",
+                                                  qt
+                                                )
+                                              }
+                                            >
+                                              {qt}
+                                            </button>
+                                          ))}
+                                        </div>
+                                        <input
+                                          type="text"
+                                          className="studio-input"
+                                          value={slide.section_tag}
+                                          onChange={(e) =>
+                                            handleSlideFieldChange(
+                                              slide.id,
+                                              "section_tag",
+                                              e.target.value
+                                            )
+                                          }
+                                          placeholder="섹션 태그 (예: VERSE 1, CHORUS)"
+                                        />
+                                        <textarea
+                                          className="studio-textarea"
+                                          style={{
+                                            fontFamily: slideEff.fontFamily,
+                                          }}
+                                          value={slide.lyric_text}
+                                          onChange={(e) =>
+                                            handleSlideFieldChange(
+                                              slide.id,
+                                              "lyric_text",
+                                              e.target.value
+                                            )
+                                          }
+                                          placeholder="실시간 자막 입력..."
+                                        />
+                                        <div
+                                          style={{
+                                            display: "flex",
+                                            justifyContent: "flex-end",
+                                            gap: "4px",
+                                          }}
+                                        >
+                                          <button
+                                            type="button"
+                                            className="btn-pill primary-indigo"
+                                            style={{
+                                              height: "22px",
+                                              fontSize: "10px",
+                                            }}
+                                            onClick={(e) =>
+                                              toggleEditMode(slide.id, e)
+                                            }
+                                          >
+                                            수정 완료
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ) : isVideoCueCard ? (
+                                      <div className="video-cue-center-callout">
+                                        <div className="video-cue-title-line">
+                                          <StudioFilmSvg size={13} />
+                                          <span
+                                            style={{
+                                              overflow: "hidden",
+                                              textOverflow: "ellipsis",
+                                              whiteSpace: "nowrap",
+                                              marginLeft: "4px",
+                                            }}
+                                          >
+                                            {slide.videoCueTitle ||
+                                              stripMediaFileExt(
+                                                effectiveSlideBg?.name ||
+                                                  deckGroup.title
+                                              )}
+                                          </span>
+                                        </div>
+                                        <div className="video-cue-sub-line">
+                                          전면 영상 · 클릭 시 유성 송출
+                                          {effectiveSlideBg?.durationLabel
+                                            ? ` · ${effectiveSlideBg.durationLabel}`
+                                            : ""}
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div
+                                        className="slide-lyric-preview"
+                                        style={{
+                                          fontFamily: slideEff.fontFamily,
+                                          textAlign:
+                                            slideEff.textAlign || "center",
+                                        }}
+                                      >
+                                        {slide.lyric_text.trim() ? (
+                                          slide.lyric_text
+                                        ) : (
+                                          <span
+                                            style={{
+                                              color: "var(--text-muted)",
+                                              fontSize: "12px",
+                                              fontWeight: 600,
+                                            }}
+                                          >
+                                            [빈 슬라이드 · 배경만 송출]
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {/* Clean Unobtrusive Card Footer ONLY when Per-Slide Overrides or Video Metadata Exist */}
+                                    <div
+                                      className="slide-card-footer"
+                                      style={
+                                        !isVideoCueCard &&
+                                        !slideCustomBg &&
+                                        !hasPerSlideCustomStyle
+                                          ? { minHeight: "2px", marginTop: 0 }
+                                          : undefined
                                       }
                                     >
-                                      수정 완료
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <>
-                                  {isVideoCueCard ? (
-                                    <div className="video-cue-center-callout">
-                                      <div className="video-cue-title-line">
-                                        <StudioFilmSvg size={13} />
-                                        <span
-                                          style={{
-                                            overflow: "hidden",
-                                            textOverflow: "ellipsis",
-                                            whiteSpace: "nowrap",
-                                          }}
-                                        >
-                                          {slide.videoCueTitle ||
-                                            stripMediaFileExt(
-                                              effectiveSlideBg?.name ||
-                                                deckGroup.title
-                                            )}
+                                      {isVideoCueCard && effectiveSlideBg ? (
+                                        <span className="slide-bg-name-badge is-foreground-cue">
+                                          전면 유성 ·{" "}
+                                          {stripMediaFileExt(
+                                            effectiveSlideBg.name
+                                          )}
                                         </span>
-                                      </div>
-                                      <div className="video-cue-sub-line">
-                                        전면 유성 송출 · 자막 자동 숨김
-                                        {effectiveSlideBg?.durationLabel
-                                          ? ` · ${effectiveSlideBg.durationLabel}`
-                                          : ""}
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <div
-                                      className="slide-lyric-preview"
-                                      style={{
-                                        fontFamily: slideEff.fontFamily,
-                                        textAlign: slideEff.textAlign,
-                                      }}
-                                    >
-                                      {slide.lyric_text.trim() ? (
-                                        slide.lyric_text
                                       ) : (
-                                        <span
+                                        <div
                                           style={{
-                                            color: "var(--text-muted)",
-                                            fontSize: "11px",
-                                            fontWeight: 500,
+                                            display: "flex",
+                                            alignItems: "center",
+                                            gap: "4px",
+                                            minWidth: 0,
                                           }}
                                         >
-                                          [빈 슬라이드 · 배경만 송출]
-                                        </span>
+                                          {slideCustomBg && (
+                                            <span
+                                              className="slide-bg-name-badge is-custom"
+                                              title={`개별 배경: ${slideCustomBg.name}`}
+                                            >
+                                              개별 배경 ·{" "}
+                                              {stripMediaFileExt(
+                                                slideCustomBg.name
+                                              )}
+                                            </span>
+                                          )}
+                                          {hasPerSlideCustomStyle && (
+                                            <span className="slide-bg-name-badge">
+                                              개별 스타일
+                                            </span>
+                                          )}
+                                        </div>
                                       )}
                                     </div>
-                                  )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
 
-                                  {/* Dedicated Bottom Footer Row for Background Name Badge */}
-                                  {effectiveSlideBg && (
-                                    <div className="slide-card-footer">
-                                      <span
-                                        className={`slide-bg-name-badge ${
-                                          isVideoCueCard
-                                            ? "is-foreground-cue"
-                                            : slideCustomBg
-                                              ? "is-custom"
-                                              : ""
-                                        }`}
-                                        title={`적용된 미디어: ${effectiveSlideBg.name}`}
-                                      >
-                                        {isVideoCueCard
-                                          ? "[전면 영상] "
-                                          : slideCustomBg
-                                            ? "[개별] "
-                                            : "[배경] "}
-                                        {effectiveSlideBg.name}
-                                      </span>
-                                    </div>
+                      {/* Next-Order Continuity Banner in Focused Deck View */}
+                      {nextOrderDeck && (
+                        <div className="next-order-preview-bar">
+                          <div className="next-order-preview-left">
+                            <span className="next-order-badge">다음 순서</span>
+                            <div className="next-order-info-col">
+                              <div className="next-order-title-line">
+                                <span className="next-order-title">
+                                  {String(activeDeckOrderIdx + 2).padStart(
+                                    2,
+                                    "0"
                                   )}
-                                </>
+                                  . {nextOrderDeck.title}
+                                </span>
+                                <span className="next-order-meta">
+                                  ({nextOrderDeck.slides.length} 슬라이드 ·{" "}
+                                  {nextOrderDeck.category})
+                                </span>
+                              </div>
+                              {nextOrderDeck.slides[0] && (
+                                <span className="next-order-first-lyric">
+                                  {nextOrderDeck.slides[0].isVideoCue
+                                    ? `[전면 영상] ${
+                                        nextOrderDeck.slides[0].videoCueTitle ||
+                                        nextOrderDeck.title
+                                      }`
+                                    : nextOrderDeck.slides[0].lyric_text.replace(
+                                        /\n/g,
+                                        " / "
+                                      )}
+                                </span>
                               )}
                             </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                          </div>
+
+                          <div className="next-order-preview-actions">
+                            <button
+                              type="button"
+                              className="btn-pill"
+                              style={{ height: "28px", padding: "0 11px" }}
+                              onClick={() => {
+                                setActiveDeckId(nextOrderDeck.id);
+                                setIsEditingDeckMeta(false);
+                              }}
+                              title="현재 송출 중인 자막은 그대로 유지한 채 다음 순서의 슬라이드 카드를 미리 엽니다"
+                            >
+                              다음 순서 열기
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-pill primary-indigo"
+                              style={{ height: "28px", padding: "0 11px" }}
+                              onClick={() => {
+                                handleSelectDeck(nextOrderDeck);
+                              }}
+                              title="다음 순서로 이동하면서 첫 번째 슬라이드를 즉시 송출합니다"
+                            >
+                              <StudioPlaySvg size={10} />
+                              <span>첫 슬라이드 바로 송출</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
                   );
-                })}
+                })()}
               </div>
 
-              {/* Bottom Media Bin with 5-Column Grid, Vertical Scroll & Drag-Resizable Height */}
+              {/* Collapsible Bottom Media & Subtitle Source Dock */}
               <div
-                className="media-bin-container"
-                style={{ height: `${mediaBinHeight}px` }}
+                className={`media-bin-container ${
+                  isMediaDockCollapsed ? "is-collapsed" : ""
+                }`}
+                style={{
+                  height: isMediaDockCollapsed ? "36px" : `${mediaBinHeight}px`,
+                }}
               >
-                {/* Top Drag Resize Handle Bar (Allows dragging up/down to resize Media Bin height) */}
-                <div
-                  className={`media-bin-resize-handle ${
-                    isResizingMediaBin ? "is-resizing" : ""
-                  }`}
-                  title="마우스로 위·아래로 드래그하여 배경 미디어 영역의 높이를 조절할 수 있습니다"
-                  onMouseDown={(e) => {
-                    if (e.button === 0) {
-                      e.preventDefault();
-                      mediaBinResizeRef.current = {
-                        startY: e.clientY,
-                        startHeight: mediaBinHeight,
-                      };
-                      setIsResizingMediaBin(true);
-                    }
-                  }}
-                >
-                  <div className="media-bin-resize-grip" />
-                </div>
+                {!isMediaDockCollapsed && (
+                  <div
+                    className={`media-bin-resize-handle ${
+                      isResizingMediaBin ? "is-resizing" : ""
+                    }`}
+                    title="마우스로 위·아래로 드래그하여 배경 미디어 영역의 높이를 조절할 수 있습니다"
+                    onMouseDown={(e) => {
+                      if (e.button === 0) {
+                        e.preventDefault();
+                        mediaBinResizeRef.current = {
+                          startY: e.clientY,
+                          startHeight: mediaBinHeight,
+                        };
+                        setIsResizingMediaBin(true);
+                      }
+                    }}
+                  >
+                    <div className="media-bin-resize-grip" />
+                  </div>
+                )}
 
-                <div className="section-bar">
+                <div className="broadcast-media-header">
                   <div
                     style={{
                       display: "flex",
                       alignItems: "center",
-                      gap: "6px",
+                      gap: "8px",
                       minWidth: 0,
                       overflow: "hidden",
                     }}
                   >
-                    <div
-                      className="segmented-group"
-                      style={{ flexShrink: 0 }}
-                      title="하단 보관함 전환: [배경 영상·모션] 또는 [자막배경·로워써드]"
-                    >
+                    <span className="broadcast-media-title">
+                      배경 미디어 &amp; 자막 소스
+                    </span>
+
+                    <div className="segmented-group" style={{ flexShrink: 0 }}>
                       <button
                         type="button"
                         className={`seg-btn ${
                           mediaBinTab === "media" ? "is-selected" : ""
                         }`}
-                        onClick={() => setMediaBinTab("media")}
+                        onClick={() => {
+                          setMediaBinTab("media");
+                          if (isMediaDockCollapsed) {
+                            setIsMediaDockCollapsed(false);
+                          }
+                        }}
                       >
-                        배경 영상·모션 ({mediaBin.length})
+                        배경 미디어 ({mediaBin.length})
                       </button>
                       <button
                         type="button"
@@ -24832,72 +25654,41 @@ function MainOperatorConsole({
                         }`}
                         onClick={() => {
                           setMediaBinTab("plates");
-                          refreshSubtitlePlateImages();
+                          void refreshSubtitlePlateImages();
+                          if (isMediaDockCollapsed) {
+                            setIsMediaDockCollapsed(false);
+                          }
                         }}
                       >
-                        자막배경·로워써드 (
+                        자막배경 (
                         {BUILTIN_SUBTITLE_PLATES.length +
                           customSubtitlePlates.length +
                           subtitlePlateImages.length}
                         )
                       </button>
                     </div>
-
-                    {mediaBinTab === "media" ? (
-                      <>
-                        {externalMediaItems.length > 0 && (
-                          <span className="media-header-stat-pill">
-                            원본 영상 {externalMediaItems.length}
-                          </span>
-                        )}
-                        {sourceFolderItems.length > 0 && (
-                          <span className="media-header-stat-pill">
-                            source {sourceFolderItems.length}
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      <span
-                        className="media-header-stat-pill"
-                        style={{
-                          maxWidth: "210px",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        현재:{" "}
-                        {toolbarActivePlatePreset
-                          ? toolbarActivePlatePreset.name
-                          : toolbarEffectiveStyle.boxStyle === "full-bar"
-                          ? "와이드 바"
-                          : toolbarEffectiveStyle.boxStyle === "none"
-                          ? "배경 투명"
-                          : "기본 박스"}
-                      </span>
-                    )}
                   </div>
 
                   <div
                     style={{
                       display: "flex",
                       alignItems: "center",
-                      gap: "4px",
+                      gap: "5px",
                       flexShrink: 0,
                     }}
                   >
-                    {mediaBinTab === "media" ? (
+                    {!isMediaDockCollapsed && mediaBinTab === "media" && (
                       <>
                         <button
                           type="button"
                           className="btn-pill primary-indigo"
                           style={{
-                            height: "23px",
-                            padding: "0 8px",
+                            height: "24px",
+                            padding: "0 9px",
                             fontSize: "10.5px",
                           }}
                           onClick={() => handlePickLocalVideoFiles()}
-                          title="내 PC에 다운로드된 대용량 동영상(MP4/MOV/WEBM)을 용량 복사 없이 즉시 연결합니다 (앱 재시작 후에도 유지)"
+                          title="내 PC 동영상(MP4/MOV/WEBM)을 연결하여 즉시 등록합니다"
                         >
                           <StudioFilmSvg size={11} />
                           <span>+ 동영상 불러오기</span>
@@ -24905,11 +25696,12 @@ function MainOperatorConsole({
                         <label
                           className="btn-pill"
                           style={{
-                            height: "23px",
+                            height: "24px",
                             padding: "0 8px",
                             fontSize: "10.5px",
+                            cursor: "pointer",
                           }}
-                          title="사진이나 짧은 배경 영상을 브라우저 저장소에 사본으로 추가합니다"
+                          title="사진이나 짧은 배경 영상을 추가합니다"
                         >
                           <span>+ 배경 추가</span>
                           <input
@@ -24924,30 +25716,43 @@ function MainOperatorConsole({
                           type="button"
                           className="btn-pill"
                           style={{
-                            height: "23px",
+                            height: "24px",
+                            padding: "0 8px",
+                            fontSize: "10.5px",
+                          }}
+                          onClick={() => openSubtitlePlateStudio("presets")}
+                        >
+                          자막배경 디자인
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-pill"
+                          style={{
+                            height: "24px",
                             padding: "0 8px",
                             fontSize: "10.5px",
                           }}
                           onClick={() =>
                             invoke("open_source_folder").catch(() => {})
                           }
-                          title="파일 탐색기에서 source 폴더를 엽니다. 여기에 넣은 사진/동영상은 자동으로 등록됩니다."
+                          title="파일 탐색기에서 source 폴더를 엽니다"
                         >
                           source 폴더
                         </button>
                       </>
-                    ) : (
+                    )}
+
+                    {!isMediaDockCollapsed && mediaBinTab === "plates" && (
                       <>
                         <button
                           type="button"
                           className="btn-pill primary-indigo"
                           style={{
-                            height: "23px",
-                            padding: "0 8px",
+                            height: "24px",
+                            padding: "0 9px",
                             fontSize: "10.5px",
                           }}
                           onClick={() => handlePickSubtitlePlateImages(true)}
-                          title="내 PC의 투명 PNG/WebP/JPG/SVG 자막바 이미지를 불러와 즉시 등록·적용합니다"
                         >
                           <SubtitlePlateStudioIconSvg size={11} />
                           <span>+ 내 PC 자막바 이미지 추가</span>
@@ -24956,12 +25761,11 @@ function MainOperatorConsole({
                           type="button"
                           className="btn-pill"
                           style={{
-                            height: "23px",
+                            height: "24px",
                             padding: "0 8px",
                             fontSize: "10.5px",
                           }}
                           onClick={() => openSubtitlePlateStudio("builder")}
-                          title="우리교회 색상·이니셜·워터마크로 커스텀 자막배경을 직접 제작합니다"
                         >
                           + 커스텀 제작
                         </button>
@@ -24969,172 +25773,210 @@ function MainOperatorConsole({
                           type="button"
                           className="btn-pill"
                           style={{
-                            height: "23px",
+                            height: "24px",
                             padding: "0 8px",
                             fontSize: "10.5px",
                           }}
                           onClick={() => openSubtitlePlateStudio("presets")}
-                          title="16:9 미리보기와 워터마크 문구 수정이 가능한 자막배경 스튜디오를 엽니다"
                         >
-                          스튜디오 열기
+                          자막배경 디자인
                         </button>
                       </>
                     )}
+
+                    <button
+                      type="button"
+                      className="btn-pill"
+                      style={{
+                        height: "24px",
+                        padding: "0 8px",
+                        fontSize: "10.5px",
+                      }}
+                      onClick={() => setIsMediaDockCollapsed((v) => !v)}
+                      title={
+                        isMediaDockCollapsed
+                          ? "배경 미디어 보관함 펼치기"
+                          : "배경 미디어 보관함 접기"
+                      }
+                    >
+                      <span>{isMediaDockCollapsed ? "펼치기" : "접기"}</span>
+                      <BroadcastChevronSvg
+                        open={!isMediaDockCollapsed}
+                        size={10}
+                      />
+                    </button>
                   </div>
                 </div>
 
-                {mediaBinTab === "media" ? (
-                  <div className="media-bin-grid">
-                    {mediaBin.map((item) => {
-                      const isPlaying = activeMediaId === item.id;
-                      const isFgPlaying =
-                        isPlaying && activePlaybackRole === "foreground";
-                      const isBgPlaying =
-                        isPlaying && activePlaybackRole === "background";
-                      const isPreset = item.mediaKind === "preset";
-                      const badgeText = isPreset
-                        ? "모션 배경"
-                        : item.isExternalFile
-                          ? `원본 ${item.mediaKind === "video" ? "영상" : "이미지"}`
-                          : item.isFromSourceFolder
-                            ? `SOURCE ${item.mediaKind === "video" ? "영상" : "사진"}`
-                            : item.mediaKind === "image"
-                              ? "이미지"
-                              : "보관 영상";
+                {!isMediaDockCollapsed &&
+                  (mediaBinTab === "media" ? (
+                    <div className="media-bin-grid">
+                      {mediaBin.map((item, mIndex) => {
+                        const isPlaying = activeMediaId === item.id;
+                        const isFgPlaying =
+                          isPlaying && activePlaybackRole === "foreground";
+                        const isBgPlaying =
+                          isPlaying && activePlaybackRole === "background";
+                        const isPreset = item.mediaKind === "preset";
+                        const shortDur = item.durationLabel
+                          ? item.durationLabel.split(" ")[0]
+                          : null;
+                        const kindSubLabel =
+                          item.mediaKind === "video"
+                            ? shortDur
+                              ? `Video ${shortDur}`
+                              : "Video"
+                            : isPreset
+                              ? "Motion"
+                              : "Static";
 
-                      return (
-                        <div
-                          key={item.id}
-                          className={`media-card ${isPlaying ? "is-active" : ""} ${
-                            isFgPlaying ? "is-foreground-active" : ""
-                          }`}
-                          onClick={() =>
-                            handleTriggerMedia(item, {
-                              playbackRole: "background",
-                            })
-                          }
-                        >
-                          <div className="media-thumb-box">
-                            {item.presetTheme && (
-                              <WorshipMotionCanvas
-                                theme={item.presetTheme}
-                                width={240}
-                                height={135}
-                                animate={false}
-                              />
-                            )}
-                            {item.thumbnailUrl && (
-                              <img
-                                src={item.thumbnailUrl}
-                                alt={item.name}
-                                className="media-thumb-img"
-                                loading="lazy"
-                                decoding="async"
-                              />
-                            )}
-                            {!item.presetTheme && !item.thumbnailUrl && (
-                              <div
-                                className="media-thumb-img"
-                                style={{
-                                  background:
-                                    "linear-gradient(135deg, #171A24 0%, #232838 50%, #14161F 100%)",
-                                }}
-                              />
-                            )}
+                        return (
+                          <div
+                            key={item.id}
+                            className={`media-card broadcast-media-card ${
+                              isPlaying ? "is-active" : ""
+                            } ${isFgPlaying ? "is-foreground-active" : ""}`}
+                            onClick={() =>
+                              handleTriggerMedia(item, {
+                                playbackRole: "background",
+                              })
+                            }
+                            title={`${item.name} — 클릭 시 배경 송출`}
+                          >
+                            <div className="media-thumb-box">
+                              {item.presetTheme && (
+                                <WorshipMotionCanvas
+                                  theme={item.presetTheme}
+                                  width={240}
+                                  height={135}
+                                  animate={false}
+                                />
+                              )}
+                              {item.thumbnailUrl && (
+                                <img
+                                  src={item.thumbnailUrl}
+                                  alt={item.name}
+                                  className="media-thumb-img"
+                                  loading="lazy"
+                                  decoding="async"
+                                />
+                              )}
+                              {!item.presetTheme && !item.thumbnailUrl && (
+                                <div
+                                  className="media-thumb-img"
+                                  style={{
+                                    background:
+                                      "linear-gradient(135deg, #152033 0%, #1E2E4A 50%, #0E1525 100%)",
+                                  }}
+                                />
+                              )}
 
-                            <div className="media-thumb-overlay-top">
-                              <span
-                                className={`media-type-pill ${
-                                  item.isExternalFile
-                                    ? "ext-pill"
-                                    : item.isFromSourceFolder
-                                      ? "source-pill"
-                                      : ""
-                                }`}
-                              >
-                                {badgeText}
-                              </span>
                               {!isPreset && !item.isFromSourceFolder && (
-                                <button
-                                  type="button"
-                                  className="media-del-btn"
-                                  onClick={(e) => handleDeleteMedia(item, e)}
-                                  title="보관함에서 제거"
-                                >
-                                  삭제
-                                </button>
+                                <div className="media-thumb-overlay-top">
+                                  <span />
+                                  <button
+                                    type="button"
+                                    className="media-del-btn"
+                                    onClick={(e) => handleDeleteMedia(item, e)}
+                                    title="보관함에서 제거"
+                                  >
+                                    삭제
+                                  </button>
+                                </div>
+                              )}
+
+                              {item.mediaKind === "video" && shortDur && (
+                                <span className="media-duration-pill">
+                                  {shortDur}
+                                </span>
                               )}
                             </div>
 
-                            {item.mediaKind === "video" && item.durationLabel && (
-                              <span className="media-duration-pill">
-                                {item.durationLabel}
-                              </span>
+                            <div className="media-card-info">
+                              <div
+                                className="media-card-title"
+                                title={item.name}
+                              >
+                                {String(mIndex + 1).padStart(2, "0")}_
+                                {stripMediaFileExt(item.name)}
+                              </div>
+                              <div className="media-card-kind-sub">
+                                {kindSubLabel}
+                              </div>
+                            </div>
+
+                            {item.mediaKind === "video" && (
+                              <div
+                                className="media-card-actions-bar"
+                                style={{ padding: "0 5px 5px 5px" }}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  className={`media-mode-btn fg-btn ${
+                                    isFgPlaying ? "is-active-mode" : ""
+                                  }`}
+                                  onClick={() =>
+                                    handleTriggerMedia(item, {
+                                      playbackRole: "foreground",
+                                      endBehavior: "freeze",
+                                    })
+                                  }
+                                  title="전면 유성 재생 (소리 켜짐)"
+                                >
+                                  전면 재생
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`media-mode-btn bg-btn ${
+                                    isBgPlaying ? "is-active-mode" : ""
+                                  }`}
+                                  onClick={() =>
+                                    handleTriggerMedia(item, {
+                                      playbackRole: "background",
+                                      endBehavior: "loop",
+                                    })
+                                  }
+                                  title="배경 무음 반복 재생"
+                                >
+                                  배경 루프
+                                </button>
+                                <button
+                                  type="button"
+                                  className="media-mode-btn"
+                                  style={{ flex: "0 0 auto", padding: "0 5px" }}
+                                  onClick={() =>
+                                    createVideoOrderFromMediaItems(
+                                      [item],
+                                      false
+                                    )
+                                  }
+                                  title="이 영상으로 [영상] 예배 순서를 추가합니다"
+                                >
+                                  +순서
+                                </button>
+                              </div>
                             )}
                           </div>
+                        );
+                      })}
 
-                          <div className="media-card-info">
-                            <div className="media-card-title" title={item.name}>
-                              {item.name}
-                            </div>
-                          </div>
-
-                          {item.mediaKind === "video" && (
-                            <div
-                              className="media-card-actions-bar"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <button
-                                type="button"
-                                className={`media-mode-btn fg-btn ${
-                                  isFgPlaying ? "is-active-mode" : ""
-                                }`}
-                                onClick={() =>
-                                  handleTriggerMedia(item, {
-                                    playbackRole: "foreground",
-                                    endBehavior: "freeze",
-                                  })
-                                }
-                                title="전면 재생 (소리 켜짐) — 자막을 자동으로 숨기고 0:00부터 유성으로 송출합니다"
-                              >
-                                전면 재생
-                              </button>
-                              <button
-                                type="button"
-                                className={`media-mode-btn bg-btn ${
-                                  isBgPlaying ? "is-active-mode" : ""
-                                }`}
-                                onClick={() =>
-                                  handleTriggerMedia(item, {
-                                    playbackRole: "background",
-                                    endBehavior: "loop",
-                                  })
-                                }
-                                title="배경 루프 (무음) — 예배 자막 뒤에서 무음으로 반복 재생합니다"
-                              >
-                                배경 루프
-                              </button>
-                              <button
-                                type="button"
-                                className="media-mode-btn"
-                                style={{ flex: "0 0 auto", padding: "0 5px" }}
-                                onClick={() =>
-                                  createVideoOrderFromMediaItems([item], false)
-                                }
-                                title="이 동영상으로 [영상] 예배 순서를 즉시 추가합니다"
-                              >
-                                +순서
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="media-bin-grid subtitle-plates-bin-grid">
-                    {[...BUILTIN_SUBTITLE_PLATES, ...customSubtitlePlates].map(
-                      (plate) => {
+                      <button
+                        type="button"
+                        className="media-add-dashed-card"
+                        onClick={() => handlePickLocalVideoFiles()}
+                        title="내 PC의 배경 영상·이미지 또는 설교/광고 동영상을 추가합니다"
+                      >
+                        <BroadcastPlusSvg size={18} />
+                        <span>미디어 추가</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="media-bin-grid subtitle-plates-bin-grid">
+                      {[
+                        ...BUILTIN_SUBTITLE_PLATES,
+                        ...customSubtitlePlates,
+                      ].map((plate) => {
                         const isPlateActive =
                           toolbarEffectiveStyle.subtitlePlateId === plate.id;
                         return (
@@ -25146,9 +25988,7 @@ function MainOperatorConsole({
                             onClick={() =>
                               handleApplySubtitlePlateChoice(plate.id)
                             }
-                            title={`${plate.name} — 클릭 시 현재 적용 범위(${
-                              toolbarStyleScope === "slide" ? "슬라이드" : "덱"
-                            })에 즉시 적용`}
+                            title={`${plate.name} — 클릭 시 즉시 적용`}
                           >
                             <div className="subtitle-plate-card-thumb">
                               <MiniatureSubtitlePlateThumb plate={plate} />
@@ -25192,461 +26032,644 @@ function MainOperatorConsole({
                             </div>
                           </div>
                         );
-                      }
-                    )}
+                      })}
 
-                    {subtitlePlateImages.map((img) => {
-                      const imgPreset = buildImagePlatePreset(
-                        img,
-                        imagePlateOpts[img.id]
-                      );
-                      const isImgActive =
-                        toolbarEffectiveStyle.subtitlePlateId === img.id;
-                      return (
-                        <div
-                          key={img.id}
-                          className={`subtitle-plate-card is-compact-bin ${
-                            isImgActive ? "is-selected is-live-active" : ""
-                          }`}
-                          onClick={() => handleApplySubtitlePlateChoice(img.id)}
-                          title={`${img.name} (${img.size_label}) — 클릭 시 즉시 자막바 적용`}
-                        >
-                          <div className="subtitle-plate-card-thumb">
-                            <MiniatureSubtitlePlateThumb plate={imgPreset} />
-                            <div className="media-thumb-overlay-top">
-                              <span className="media-type-pill ext-pill">
-                                PNG 자막바
-                              </span>
-                              <button
-                                type="button"
-                                className="media-del-btn"
-                                onClick={(e) =>
-                                  handleDeleteSubtitlePlateImage(img, e)
-                                }
-                              >
-                                삭제
-                              </button>
-                            </div>
-                          </div>
-                          <div className="subtitle-plate-card-meta">
-                            <div className="subtitle-plate-card-title-row">
-                              <span className="subtitle-plate-card-title">
-                                {img.name}
-                              </span>
-                              {isImgActive && (
-                                <span className="plate-active-mini-badge">
-                                  사용중
+                      {subtitlePlateImages.map((img) => {
+                        const imgPreset = buildImagePlatePreset(
+                          img,
+                          imagePlateOpts[img.id]
+                        );
+                        const isImgActive =
+                          toolbarEffectiveStyle.subtitlePlateId === img.id;
+                        return (
+                          <div
+                            key={img.id}
+                            className={`subtitle-plate-card is-compact-bin ${
+                              isImgActive ? "is-selected is-live-active" : ""
+                            }`}
+                            onClick={() =>
+                              handleApplySubtitlePlateChoice(img.id)
+                            }
+                          >
+                            <div className="subtitle-plate-card-thumb">
+                              <MiniatureSubtitlePlateThumb plate={imgPreset} />
+                              <div className="media-thumb-overlay-top">
+                                <span className="media-type-pill ext-pill">
+                                  PNG 자막바
                                 </span>
-                              )}
+                                <button
+                                  type="button"
+                                  className="media-del-btn"
+                                  onClick={(e) =>
+                                    handleDeleteSubtitlePlateImage(img, e)
+                                  }
+                                >
+                                  삭제
+                                </button>
+                              </div>
+                            </div>
+                            <div className="subtitle-plate-card-meta">
+                              <div className="subtitle-plate-card-title-row">
+                                <span className="subtitle-plate-card-title">
+                                  {img.name}
+                                </span>
+                                {isImgActive && (
+                                  <span className="plate-active-mini-badge">
+                                    사용중
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
 
-                    {(
-                      [
-                        { mode: "full-bar" as const, label: "기본 여유 와이드 바" },
-                        { mode: "rounded" as const, label: "기본 반투명 박스" },
-                        { mode: "none" as const, label: "자막배경 투명" },
-                      ] as const
-                    ).map((cm) => {
-                      const isClassicActive =
-                        !toolbarEffectiveStyle.subtitlePlateId &&
-                        toolbarEffectiveStyle.boxStyle === cm.mode;
-                      return (
-                        <div
-                          key={`bin-classic-${cm.mode}`}
-                          className={`subtitle-plate-card is-compact-bin ${
-                            isClassicActive ? "is-selected is-live-active" : ""
-                          }`}
-                          onClick={() =>
-                            handleApplySubtitlePlateChoice(null, {
-                              classicBoxStyle: cm.mode,
-                            })
-                          }
-                        >
-                          <div className="subtitle-plate-card-thumb">
-                            <MiniatureSubtitlePlateThumb
-                              classicMode={cm.mode}
-                            />
-                            <div className="media-thumb-overlay-top">
-                              <span className="media-type-pill">기본형</span>
+                      {(
+                        [
+                          {
+                            mode: "full-bar" as const,
+                            label: "기본 여유 와이드 바",
+                          },
+                          {
+                            mode: "rounded" as const,
+                            label: "기본 반투명 박스",
+                          },
+                          { mode: "none" as const, label: "자막배경 투명" },
+                        ] as const
+                      ).map((cm) => {
+                        const isClassicActive =
+                          !toolbarEffectiveStyle.subtitlePlateId &&
+                          toolbarEffectiveStyle.boxStyle === cm.mode;
+                        return (
+                          <div
+                            key={`bin-classic-${cm.mode}`}
+                            className={`subtitle-plate-card is-compact-bin ${
+                              isClassicActive
+                                ? "is-selected is-live-active"
+                                : ""
+                            }`}
+                            onClick={() =>
+                              handleApplySubtitlePlateChoice(null, {
+                                classicBoxStyle: cm.mode,
+                              })
+                            }
+                          >
+                            <div className="subtitle-plate-card-thumb">
+                              <MiniatureSubtitlePlateThumb
+                                classicMode={cm.mode}
+                              />
+                              <div className="media-thumb-overlay-top">
+                                <span className="media-type-pill">기본형</span>
+                              </div>
                             </div>
-                          </div>
-                          <div className="subtitle-plate-card-meta">
-                            <div className="subtitle-plate-card-title-row">
-                              <span className="subtitle-plate-card-title">
-                                {cm.label}
-                              </span>
-                              {isClassicActive && (
-                                <span className="plate-active-mini-badge">
-                                  사용중
+                            <div className="subtitle-plate-card-meta">
+                              <div className="subtitle-plate-card-title-row">
+                                <span className="subtitle-plate-card-title">
+                                  {cm.label}
                                 </span>
-                              )}
+                                {isClassicActive && (
+                                  <span className="plate-active-mini-badge">
+                                    사용중
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                        );
+                      })}
+                    </div>
+                  ))}
               </div>
             </div>
             )}
 
-            {/* RIGHT INSPECTOR COLUMN (348px Fixed) */}
-            <aside className="right-column">
-              {/* Block 1: 16:9 Live Video + Subtitle Output Preview (1:1 Ratio with Output Window) */}
-              <div className="inspector-block">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                    marginBottom: "6px",
-                    minWidth: 0,
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{ color: "var(--text-main)", fontWeight: 700 }}
-                  >
-                    실시간 송출 모니터
-                  </span>
-                  <span
-                    className={`live-dot-badge ${
-                      (!isTextCleared && currentLiveSlide) ||
-                      (activePlaybackRole === "foreground" &&
-                        activeMediaKind === "video")
-                        ? "is-on-air"
-                        : ""
-                    }`}
-                  >
-                    <span
-                      className={`on-air-red-dot ${
-                        (!isTextCleared && currentLiveSlide) ||
-                        (activePlaybackRole === "foreground" &&
-                          activeMediaKind === "video")
-                          ? "is-active"
-                          : ""
-                      }`}
-                    />
-                    <span>
-                      {isOutputFullscreen
-                        ? "ON AIR · 전체화면"
-                        : activePlaybackRole === "foreground" &&
-                            activeMediaKind === "video"
-                          ? "ON AIR · 영상"
-                          : !isTextCleared && currentLiveSlide
-                            ? "ON AIR"
-                            : "대기"}
-                    </span>
-                  </span>
-                </div>
-
-                <div ref={previewStageRef} className="preview-16-9">
-                  <LivePreviewMediaLayer
-                    mediaKind={activeMediaKind}
-                    mediaUrl={activeMediaUrl}
-                    presetClass={activePresetClass}
-                    playbackRole={activePlaybackRole}
-                    endBehavior={activeEndBehavior}
-                  />
-
-                  <div className="preview-top-hud-overlay">
-                    <span
-                      className="media-type-pill"
-                      style={{
-                        maxWidth: "205px",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {activeVideoName}
-                      {activeVideoDuration ? ` (${activeVideoDuration})` : ""}
-                    </span>
-                    <span
-                      className="media-type-pill"
-                      style={{ color: "#DBEAFE" }}
-                    >
-                      {videoHealth.resolution}
-                    </span>
-                  </div>
-
-                  <ProportionalSubtitleStage
-                    slide={previewSlidePayload}
-                    stageWidth={previewStageWidth}
-                    showHiddenHint={activePlaybackRole !== "foreground"}
-                  />
-                </div>
-
-                {/* ProPresenter Live Video Transport Bar (Active whenever a video is loaded) */}
-                {activeMediaKind === "video" && (() => {
-                  const durSec = Math.max(0, videoProgress.durationSec);
-                  const curSec = isScrubbingTimeline
-                    ? scrubPreviewSec
-                    : Math.min(durSec || Infinity, Math.max(0, videoProgress.currentSec));
-                  const remainingSec =
-                    durSec > 0 ? Math.max(0, durSec - curSec) : 0;
-                  const isRemainingRed =
-                    activeEndBehavior !== "loop" &&
-                    durSec > 0 &&
-                    remainingSec > 0 &&
-                    remainingSec <= 5;
-                  const isRemainingAmber =
-                    !isRemainingRed &&
-                    activeEndBehavior !== "loop" &&
-                    durSec > 0 &&
-                    remainingSec > 0 &&
-                    remainingSec <= 10;
-                  const effectiveVolPct = Math.round(
-                    (transportMuted ? 0 : transportVolume) * 100
-                  );
-
-                  return (
-                    <div className="video-transport-panel">
-                      <div className="video-transport-top-row">
-                        <span
-                          className={`transport-role-pill ${
-                            activePlaybackRole === "foreground"
-                              ? "is-foreground"
-                              : "is-background"
-                          }`}
-                        >
-                          {activePlaybackRole === "foreground"
-                            ? "전면 유성 영상"
-                            : "배경 루프 무음"}
-                        </span>
-                        <span
-                          className={`transport-remaining-badge ${
-                            isRemainingRed
-                              ? "is-warn-red"
-                              : isRemainingAmber
-                                ? "is-warn-amber"
-                                : ""
-                          }`}
-                        >
-                          {videoProgress.isEnded && activeEndBehavior !== "loop"
-                            ? "재생 종료됨"
-                            : durSec > 0
-                              ? `남은 시간 -${formatTimecodeMmSs(remainingSec)}`
-                              : "스트림 준비 중"}
-                        </span>
-                      </div>
-
-                      <div className="transport-scrubber-wrap">
-                        <input
-                          type="range"
-                          className="transport-scrubber"
-                          min={0}
-                          max={durSec > 0 ? durSec : 100}
-                          step={0.1}
-                          value={durSec > 0 ? Math.min(durSec, curSec) : 0}
-                          disabled={durSec <= 0}
-                          onMouseDown={() => {
-                            setIsScrubbingTimeline(true);
-                            setScrubPreviewSec(curSec);
-                          }}
-                          onChange={(e) => {
-                            const nextVal = Number(e.target.value);
-                            setScrubPreviewSec(nextVal);
-                            if (!isScrubbingTimeline) {
-                              sendVideoTransportCommand("seek", nextVal);
-                            }
-                          }}
-                          onMouseUp={(e) => {
-                            const finalVal = Number(
-                              (e.currentTarget as HTMLInputElement).value
-                            );
-                            setIsScrubbingTimeline(false);
-                            sendVideoTransportCommand("seek", finalVal);
-                          }}
-                          title="타임라인 이동 (드래그 또는 클릭하여 원하는 지점으로 즉시 이동)"
-                        />
-                        <div className="transport-timecode-row">
-                          <span>
-                            {formatTimecodeMmSs(curSec)} /{" "}
-                            {formatTimecodeMmSs(durSec)}
-                          </span>
-                          <span>-{formatTimecodeMmSs(remainingSec)}</span>
-                        </div>
-                      </div>
-
-                      <div className="transport-controls-row">
-                        <div className="transport-btn-group">
-                          <button
-                            type="button"
-                            className="transport-btn primary-play"
-                            onClick={() =>
-                              sendVideoTransportCommand("toggle_play")
-                            }
-                            title={videoProgress.isPaused ? "재생" : "일시정지"}
-                            aria-label={
-                              videoProgress.isPaused ? "재생" : "일시정지"
-                            }
-                          >
-                            {videoProgress.isPaused ? (
-                              <StudioPlaySvg size={11} />
-                            ) : (
-                              <StudioPauseSvg size={11} />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            className="transport-btn"
-                            onClick={() => sendVideoTransportCommand("restart")}
-                            title="처음부터 다시 재생 (0:00)"
-                          >
-                            <StudioRestartSvg size={11} />
-                            <span>0:00</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="transport-btn"
-                            onClick={() =>
-                              sendVideoTransportCommand("seek_rel", -5)
-                            }
-                            title="5초 뒤로"
-                          >
-                            -5s
-                          </button>
-                          <button
-                            type="button"
-                            className="transport-btn"
-                            onClick={() =>
-                              sendVideoTransportCommand("seek_rel", 5)
-                            }
-                            title="5초 앞으로"
-                          >
-                            +5s
-                          </button>
-                        </div>
-
-                        <div className="transport-audio-group">
-                          <button
-                            type="button"
-                            className={`transport-btn ${
-                              !transportMuted && transportVolume > 0
-                                ? "is-unmuted"
-                                : ""
-                            }`}
-                            onClick={() =>
-                              sendVideoTransportCommand(
-                                "set_muted",
-                                transportMuted ? 0 : 1
-                              )
-                            }
-                            title={
-                              transportMuted
-                                ? "송출 오디오 켜기 (음소거 해제)"
-                                : "송출 오디오 음소거"
-                            }
-                            aria-label={
-                              transportMuted ? "음소거 해제" : "음소거"
-                            }
-                          >
-                            <StudioVolumeSvg
-                              muted={transportMuted || transportVolume <= 0}
-                              size={13}
-                            />
-                          </button>
-                          <input
-                            type="range"
-                            className="transport-vol-slider"
-                            min={0}
-                            max={100}
-                            step={1}
-                            value={effectiveVolPct}
-                            onChange={(e) => {
-                              const pct = Number(e.target.value);
-                              sendVideoTransportCommand(
-                                "set_volume",
-                                pct / 100
-                              );
-                            }}
-                            title={`송출 오디오 볼륨: ${effectiveVolPct}%`}
-                          />
-                          <span className="transport-vol-pct">
-                            {effectiveVolPct}%
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="transport-end-row">
-                        <span className="transport-end-label">종료 후 동작</span>
-                        <div
-                          className="segmented-group"
-                          style={{ flex: 1, display: "flex" }}
-                        >
-                          {(
-                            [
-                              { id: "freeze", label: "끝나면 정지" },
-                              { id: "black", label: "끝나면 블랙" },
-                              { id: "loop", label: "반복 재생" },
-                            ] as const
-                          ).map((opt) => (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              className={`seg-btn ${
-                                activeEndBehavior === opt.id
-                                  ? "is-selected"
-                                  : ""
-                              }`}
-                              style={{ flex: 1, fontSize: "10px" }}
-                              onClick={() =>
-                                sendVideoTransportCommand(
-                                  "set_end_behavior",
-                                  null,
-                                  opt.id
-                                )
-                              }
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
+            {/* RIGHT BROADCAST MONITOR & CONTROLS COLUMN (360px Fixed) */}
+            <aside className="right-column broadcast-right-column">
+              <div className="broadcast-right-heading">
+                송출 모니터 및 퀵 컨트롤
               </div>
 
-              {/* Block 2: Unified Broadcast Monitor Controller */}
-              <div className="inspector-block">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                    minWidth: 0,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "5px",
-                      minWidth: 0,
-                      overflow: "hidden",
-                    }}
-                  >
-                    <span className="conn-status-dot" />
-                    <span
-                      className="mono-tag"
-                      style={{ color: "var(--text-main)", fontWeight: 600 }}
-                    >
-                      통합 송출 제어
-                    </span>
-                    <span className="live-dot-badge">
-                      연결 {Math.max(1, monitors.length)}대
-                    </span>
+              {/* Block 1: 실시간 송출 모니터 + Program Timecode & VU Meter */}
+              {(() => {
+                const isProgramOnAir =
+                  (!isTextCleared && Boolean(currentLiveSlide)) ||
+                  (activePlaybackRole === "foreground" &&
+                    activeMediaKind === "video") ||
+                  anyFullscreenOutput;
+                const liveVideoCurSec = isScrubbingTimeline
+                  ? scrubPreviewSec
+                  : Math.max(0, videoProgress.currentSec);
+                const isFgAudioActive =
+                  activeMediaKind === "video" &&
+                  activePlaybackRole === "foreground" &&
+                  !transportMuted &&
+                  transportVolume > 0 &&
+                  !videoProgress.isPaused;
+                const litSegments = isFgAudioActive
+                  ? Math.max(
+                      4,
+                      Math.min(
+                        10,
+                        Math.round(transportVolume * 8) +
+                          ((Math.floor(programClockMs / 1000) % 3) - 1)
+                      )
+                    )
+                  : isProgramOnAir
+                    ? 6
+                    : 2;
+
+                return (
+                  <div className="inspector-block broadcast-inspector-card">
+                    <div className="broadcast-card-header">
+                      <span className="broadcast-card-title">
+                        실시간 송출 모니터
+                      </span>
+                      <span
+                        className={`live-dot-badge ${
+                          isProgramOnAir ? "is-on-air" : ""
+                        }`}
+                      >
+                        <span
+                          className={`on-air-red-dot ${
+                            isProgramOnAir ? "is-active" : ""
+                          }`}
+                        />
+                        <span>
+                          {anyFullscreenOutput
+                            ? "ON AIR · 전체화면"
+                            : activePlaybackRole === "foreground" &&
+                                activeMediaKind === "video"
+                              ? "ON AIR · 영상"
+                              : !isTextCleared && currentLiveSlide
+                                ? "ON AIR"
+                                : "STANDBY"}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div ref={previewStageRef} className="preview-16-9">
+                      <LivePreviewMediaLayer
+                        mediaKind={activeMediaKind}
+                        mediaUrl={activeMediaUrl}
+                        presetClass={activePresetClass}
+                        playbackRole={activePlaybackRole}
+                        endBehavior={activeEndBehavior}
+                      />
+
+                      <div className="preview-top-hud-overlay">
+                        <span
+                          className={`preview-onair-corner-pill ${
+                            isProgramOnAir ? "" : "is-standby"
+                          }`}
+                        >
+                          {isProgramOnAir ? "ON AIR" : "STANDBY"}
+                        </span>
+                        <span
+                          className="media-type-pill"
+                          style={{
+                            maxWidth: "180px",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {stripMediaFileExt(activeVideoName)}
+                        </span>
+                      </div>
+
+                      <ProportionalSubtitleStage
+                        slide={previewSlidePayload}
+                        stageWidth={previewStageWidth}
+                        showHiddenHint={activePlaybackRole !== "foreground"}
+                      />
+                    </div>
+
+                    {/* Broadcast Program 1 Status, Timecode & Multi-Bar LED VU Meter */}
+                    <div className="broadcast-program-strip">
+                      <span className="program-ch-pill">PROGRAM 1</span>
+                      <span className="program-timecode-readout">
+                        {activeMediaKind === "video"
+                          ? formatTimecodeHhMmSs(liveVideoCurSec)
+                          : formatWallClockHhMmSs(programClockMs)}
+                      </span>
+                      <div
+                        className="broadcast-vu-meter"
+                        title={
+                          isFgAudioActive
+                            ? `전면 영상 오디오 출력 중 (${Math.round(
+                                transportVolume * 100
+                              )}%)`
+                            : "프로그램 송출 신호 미터"
+                        }
+                      >
+                        {[0, 1].map((rowIdx) => (
+                          <div key={rowIdx} className="vu-row">
+                            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((segIdx) => {
+                              const rowThreshold =
+                                rowIdx === 0
+                                  ? litSegments
+                                  : Math.max(1, litSegments - 1);
+                              const isLit = segIdx < rowThreshold;
+                              const colorCls =
+                                segIdx >= 8
+                                  ? "seg-red"
+                                  : segIdx >= 6
+                                    ? "seg-amber"
+                                    : "seg-green";
+                              return (
+                                <span
+                                  key={segIdx}
+                                  className={`vu-seg ${colorCls} ${
+                                    isLit ? "is-lit" : ""
+                                  }`}
+                                />
+                              );
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Live Video Transport Bar (Active whenever a video is loaded) */}
+                    {activeMediaKind === "video" && (() => {
+                      const durSec = Math.max(0, videoProgress.durationSec);
+                      const curSec = isScrubbingTimeline
+                        ? scrubPreviewSec
+                        : Math.min(
+                            durSec || Infinity,
+                            Math.max(0, videoProgress.currentSec)
+                          );
+                      const remainingSec =
+                        durSec > 0 ? Math.max(0, durSec - curSec) : 0;
+                      const isRemainingRed =
+                        activeEndBehavior !== "loop" &&
+                        durSec > 0 &&
+                        remainingSec > 0 &&
+                        remainingSec <= 5;
+                      const isRemainingAmber =
+                        !isRemainingRed &&
+                        activeEndBehavior !== "loop" &&
+                        durSec > 0 &&
+                        remainingSec > 0 &&
+                        remainingSec <= 10;
+                      const effectiveVolPct = Math.round(
+                        (transportMuted ? 0 : transportVolume) * 100
+                      );
+
+                      return (
+                        <div className="video-transport-panel">
+                          <div className="video-transport-top-row">
+                            <span
+                              className={`transport-role-pill ${
+                                activePlaybackRole === "foreground"
+                                  ? "is-foreground"
+                                  : "is-background"
+                              }`}
+                            >
+                              {activePlaybackRole === "foreground"
+                                ? "전면 유성 영상"
+                                : "배경 루프 무음"}
+                            </span>
+                            <span
+                              className={`transport-remaining-badge ${
+                                isRemainingRed
+                                  ? "is-warn-red"
+                                  : isRemainingAmber
+                                    ? "is-warn-amber"
+                                    : ""
+                              }`}
+                            >
+                              {videoProgress.isEnded &&
+                              activeEndBehavior !== "loop"
+                                ? "재생 종료됨"
+                                : durSec > 0
+                                  ? `남은 시간 -${formatTimecodeMmSs(
+                                      remainingSec
+                                    )}`
+                                  : "스트림 준비 중"}
+                            </span>
+                          </div>
+
+                          <div className="transport-scrubber-wrap">
+                            <input
+                              type="range"
+                              className="transport-scrubber"
+                              min={0}
+                              max={durSec > 0 ? durSec : 100}
+                              step={0.1}
+                              value={durSec > 0 ? Math.min(durSec, curSec) : 0}
+                              disabled={durSec <= 0}
+                              onMouseDown={() => {
+                                setIsScrubbingTimeline(true);
+                                setScrubPreviewSec(curSec);
+                              }}
+                              onChange={(e) => {
+                                const nextVal = Number(e.target.value);
+                                setScrubPreviewSec(nextVal);
+                                if (!isScrubbingTimeline) {
+                                  sendVideoTransportCommand("seek", nextVal);
+                                }
+                              }}
+                              onMouseUp={(e) => {
+                                const finalVal = Number(
+                                  (e.currentTarget as HTMLInputElement).value
+                                );
+                                setIsScrubbingTimeline(false);
+                                sendVideoTransportCommand("seek", finalVal);
+                              }}
+                              title="타임라인 이동"
+                            />
+                            <div className="transport-timecode-row">
+                              <span>
+                                {formatTimecodeMmSs(curSec)} /{" "}
+                                {formatTimecodeMmSs(durSec)}
+                              </span>
+                              <span>-{formatTimecodeMmSs(remainingSec)}</span>
+                            </div>
+                          </div>
+
+                          <div className="transport-controls-row">
+                            <div className="transport-btn-group">
+                              <button
+                                type="button"
+                                className="transport-btn primary-play"
+                                onClick={() =>
+                                  sendVideoTransportCommand("toggle_play")
+                                }
+                                title={
+                                  videoProgress.isPaused ? "재생" : "일시정지"
+                                }
+                              >
+                                {videoProgress.isPaused ? (
+                                  <StudioPlaySvg size={11} />
+                                ) : (
+                                  <StudioPauseSvg size={11} />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                className="transport-btn"
+                                onClick={() =>
+                                  sendVideoTransportCommand("restart")
+                                }
+                                title="처음부터 다시 재생 (0:00)"
+                              >
+                                <StudioRestartSvg size={11} />
+                                <span>0:00</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="transport-btn"
+                                onClick={() =>
+                                  sendVideoTransportCommand("seek_rel", -5)
+                                }
+                                title="5초 뒤로"
+                              >
+                                -5s
+                              </button>
+                              <button
+                                type="button"
+                                className="transport-btn"
+                                onClick={() =>
+                                  sendVideoTransportCommand("seek_rel", 5)
+                                }
+                                title="5초 앞으로"
+                              >
+                                +5s
+                              </button>
+                            </div>
+
+                            <div className="transport-audio-group">
+                              <button
+                                type="button"
+                                className={`transport-btn ${
+                                  !transportMuted && transportVolume > 0
+                                    ? "is-unmuted"
+                                    : ""
+                                }`}
+                                onClick={() =>
+                                  sendVideoTransportCommand(
+                                    "set_muted",
+                                    transportMuted ? 0 : 1
+                                  )
+                                }
+                                title={
+                                  transportMuted
+                                    ? "송출 오디오 켜기"
+                                    : "송출 오디오 음소거"
+                                }
+                              >
+                                <StudioVolumeSvg
+                                  muted={
+                                    transportMuted || transportVolume <= 0
+                                  }
+                                  size={13}
+                                />
+                              </button>
+                              <input
+                                type="range"
+                                className="transport-vol-slider"
+                                min={0}
+                                max={100}
+                                step={1}
+                                value={effectiveVolPct}
+                                onChange={(e) => {
+                                  const pct = Number(e.target.value);
+                                  sendVideoTransportCommand(
+                                    "set_volume",
+                                    pct / 100
+                                  );
+                                }}
+                              />
+                              <span className="transport-vol-pct">
+                                {effectiveVolPct}%
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="transport-end-row">
+                            <span className="transport-end-label">
+                              종료 후 동작
+                            </span>
+                            <div
+                              className="segmented-group"
+                              style={{ flex: 1, display: "flex" }}
+                            >
+                              {(
+                                [
+                                  { id: "freeze", label: "끝나면 정지" },
+                                  { id: "black", label: "끝나면 블랙" },
+                                  { id: "loop", label: "반복 재생" },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  className={`seg-btn ${
+                                    activeEndBehavior === opt.id
+                                      ? "is-selected"
+                                      : ""
+                                  }`}
+                                  style={{ flex: 1, fontSize: "10px" }}
+                                  onClick={() =>
+                                    sendVideoTransportCommand(
+                                      "set_end_behavior",
+                                      null,
+                                      opt.id
+                                    )
+                                  }
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
+                );
+              })()}
+
+              {/* Block 2: 송출 마스터 컨트롤 (2x2 Tactile Grid + Multi-Monitor Matrix) */}
+              <div className="inspector-block broadcast-inspector-card">
+                <div className="broadcast-card-header">
+                  <span className="broadcast-card-title">송출 마스터 컨트롤</span>
+                  <span className="live-dot-badge">
+                    연결 {Math.max(1, monitors.length)}대
+                  </span>
+                </div>
+
+                <div className="broadcast-master-2x2">
+                  <button
+                    type="button"
+                    className={`broadcast-master-btn ${
+                      anyFullscreenOutput ? "is-live-active" : ""
+                    }`}
+                    onClick={() => {
+                      if (anyFullscreenOutput) {
+                        void handleMultiChannelControl("hide_all", 0, 0);
+                        setIsOutputFullscreen(false);
+                      } else if (monitors.length > 1) {
+                        void handleMultiChannelControl(
+                          "broadcast_all_connected",
+                          0,
+                          0
+                        );
+                      } else {
+                        void handleToggleFullscreen();
+                      }
+                    }}
+                    title={
+                      anyFullscreenOutput
+                        ? "현재 전체화면 송출 중인 모든 디스플레이를 해제합니다"
+                        : "연결된 외부 송출 모니터(프로젝터/LED)로 즉시 전체화면 송출을 시작합니다"
+                    }
+                  >
+                    <BroadcastSwitchScreenSvg size={14} />
+                    <span>
+                      {anyFullscreenOutput ? "전체화면 해제" : "송출 화면 전환"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`broadcast-master-btn ${
+                      stageOverlay.isCountdownActive ||
+                      stageOverlay.isNoticeActive ||
+                      isStageOverlayBarOpen
+                        ? "is-live-active"
+                        : ""
+                    }`}
+                    onClick={() => {
+                      if (activeMainTab !== "worship") {
+                        setActiveMainTab("worship");
+                      }
+                      setIsStageOverlayBarOpen((v) => !v);
+                    }}
+                    title="예배 시작 카운트다운 타이머 및 긴급 공지 안내 자막 오버레이 제어바를 엽니다"
+                  >
+                    <BroadcastOverlayLayerSvg size={14} />
+                    <span>
+                      {stageOverlay.isCountdownActive
+                        ? `타이머 ${formatCountdownMmSs(
+                            (stageOverlay.countdownTargetEpochMs ??
+                              overlayNowEpochMs) - overlayNowEpochMs
+                          )}`
+                        : stageOverlay.isNoticeActive
+                          ? "긴급 공지 ON"
+                          : "자막 오버레이"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`broadcast-master-btn ${
+                      isTextCleared ? "is-blackout-active" : ""
+                    }`}
+                    onClick={() => {
+                      if (!isTextCleared) {
+                        handleClearTextOnly();
+                      } else {
+                        const restoreMatch =
+                          (activeSlideId !== null
+                            ? findSlideAcrossDecks(activeSlideId)
+                            : null) ||
+                          (activeDeck.slides[0]
+                            ? { deck: activeDeck, slide: activeDeck.slides[0] }
+                            : null);
+                        if (restoreMatch) {
+                          activateSlideWithMediaCue(
+                            restoreMatch.slide,
+                            restoreMatch.deck
+                          );
+                        }
+                      }
+                    }}
+                    title={
+                      isTextCleared
+                        ? "현재 자막 숨김(블랙아웃) 활성 상태입니다 — 클릭하면 선택된 슬라이드 자막을 다시 송출합니다 (단축키: F1)"
+                        : "배경 영상은 유지한 채 자막만 즉시 숨깁니다 (단축키: F1)"
+                    }
+                  >
+                    <span className="blackout-amber-dot" />
+                    <span>블랙아웃</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="broadcast-master-btn"
+                    onClick={handleClearAll}
+                    title="자막 · 배경 영상 · 카운트다운 · 공지 배너 전체 레이어를 초기화합니다 (단축키: F4)"
+                  >
+                    <BroadcastPowerResetSvg size={13} />
+                    <span>전체 초기화</span>
+                  </button>
+                </div>
+
+                {/* Multi-Monitor & Windowed Output Sub-Bar */}
+                <div className="broadcast-monitors-subbar">
+                  <span
+                    className="mono-tag"
+                    style={{ fontSize: "10.5px", fontWeight: 700 }}
+                  >
+                    연결 모니터 ({Math.max(1, monitors.length)}대)
+                  </span>
                   <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="mini-slot-btn"
+                      onClick={() =>
+                        void handleMultiChannelControl(
+                          "windowed",
+                          0,
+                          slotMonitors[0]
+                        )
+                      }
+                      title="통합 창모드 송출 창 열기"
+                    >
+                      통합 창모드
+                    </button>
                     <button
                       type="button"
                       className="mini-slot-btn"
@@ -25659,7 +26682,7 @@ function MainOperatorConsole({
                       type="button"
                       className="mini-slot-btn"
                       onClick={() => setShowAllMonitorSlots((v) => !v)}
-                      title="최대 4대 모니터 확장 슬롯 열기/접기"
+                      title="최대 4대 모니터 확장 채널 매트릭스 열기/접기"
                     >
                       {showAllMonitorSlots ? "간단히" : "4채널 확장"}
                     </button>
@@ -25667,70 +26690,6 @@ function MainOperatorConsole({
                 </div>
 
                 <div className="unified-broadcast-panel">
-                  {/* Master Unified Broadcast Buttons */}
-                  <div className="unified-broadcast-master">
-                    <button
-                      type="button"
-                      className={`btn-pill ${
-                        anyFullscreenOutput ? "live-rose" : "primary-indigo"
-                      }`}
-                      style={{
-                        width: "100%",
-                        height: "28px",
-                        fontSize: "10.5px",
-                        padding: "0 8px",
-                      }}
-                      onClick={() => {
-                        if (anyFullscreenOutput) {
-                          handleMultiChannelControl("hide_all", 0, 0);
-                          setIsOutputFullscreen(false);
-                        } else if (monitors.length > 1) {
-                          handleMultiChannelControl(
-                            "broadcast_all_connected",
-                            0,
-                            0
-                          );
-                        } else {
-                          handleToggleFullscreen();
-                        }
-                      }}
-                    >
-                      {anyFullscreenOutput
-                        ? "전체화면 해제"
-                        : "통합 전체화면 송출"}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn-pill sage-accent"
-                      style={{
-                        width: "100%",
-                        height: "28px",
-                        fontSize: "10.5px",
-                        padding: "0 8px",
-                      }}
-                      onClick={() =>
-                        handleMultiChannelControl("windowed", 0, slotMonitors[0])
-                      }
-                    >
-                      통합 창모드 송출
-                    </button>
-
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      style={{ height: "28px", padding: "0 6px" }}
-                      onClick={() => {
-                        handleMultiChannelControl("hide_all", 0, 0);
-                        setIsOutputFullscreen(false);
-                      }}
-                      title="모든 송출 화면 숨기기"
-                    >
-                      중지
-                    </button>
-                  </div>
-
-                  {/* Connected Monitors Live Status & Individual Control List */}
                   <div className="connected-monitors-list">
                     {(monitors.length > 0
                       ? monitors.slice(0, 4)
@@ -25806,7 +26765,7 @@ function MainOperatorConsole({
                                   textOverflow: "ellipsis",
                                 }}
                               >
-                                연결됨 · 모니터 #{mIdx + 1}{" "}
+                                모니터 #{mIdx + 1}{" "}
                                 {isPrimaryMon
                                   ? "(주 모니터 · 제어 화면)"
                                   : "(외부 송출 모니터)"}
@@ -25818,16 +26777,16 @@ function MainOperatorConsole({
                                   color: chState.is_fullscreen
                                     ? "var(--on-air-red)"
                                     : chState.is_visible
-                                    ? "var(--linear-green)"
-                                    : "var(--text-sub)",
+                                      ? "var(--linear-green)"
+                                      : "var(--text-sub)",
                                 }}
                               >
                                 {mon.width}x{mon.height} ·{" "}
                                 {chState.is_fullscreen
                                   ? "전체화면 송출 중"
                                   : chState.is_visible
-                                  ? "창모드 송출 중"
-                                  : "대기 중"}
+                                    ? "창모드 송출 중"
+                                    : "대기 중"}
                               </span>
                             </div>
                           </div>
@@ -25844,7 +26803,7 @@ function MainOperatorConsole({
                               type="button"
                               className="mini-slot-btn"
                               onClick={() =>
-                                handleMultiChannelControl(
+                                void handleMultiChannelControl(
                                   "windowed",
                                   chState.channel_index,
                                   targetMonIdx
@@ -25857,7 +26816,7 @@ function MainOperatorConsole({
                               type="button"
                               className="mini-slot-btn primary"
                               onClick={() =>
-                                handleMultiChannelControl(
+                                void handleMultiChannelControl(
                                   "fullscreen",
                                   chState.channel_index,
                                   targetMonIdx
@@ -25871,7 +26830,7 @@ function MainOperatorConsole({
                                 type="button"
                                 className="mini-slot-btn"
                                 onClick={() =>
-                                  handleMultiChannelControl(
+                                  void handleMultiChannelControl(
                                     "hide",
                                     chState.channel_index,
                                     targetMonIdx
@@ -25889,7 +26848,6 @@ function MainOperatorConsole({
                     })}
                   </div>
 
-                  {/* Optional 4-Channel Advanced Matrix */}
                   {showAllMonitorSlots && (
                     <div className="monitor-matrix-grid">
                       {[0, 1, 2, 3].map((chIdx) => {
@@ -25920,16 +26878,16 @@ function MainOperatorConsole({
                                   color: chState.is_fullscreen
                                     ? "var(--on-air-red)"
                                     : chState.is_visible
-                                    ? "var(--linear-green)"
-                                    : "var(--text-sub)",
+                                      ? "var(--linear-green)"
+                                      : "var(--text-sub)",
                                   fontWeight: 600,
                                 }}
                               >
                                 {chState.is_fullscreen
                                   ? "전체화면"
                                   : chState.is_visible
-                                  ? "창모드"
-                                  : "대기"}
+                                    ? "창모드"
+                                    : "대기"}
                               </span>
                             </div>
 
@@ -25974,7 +26932,7 @@ function MainOperatorConsole({
                                 type="button"
                                 className="mini-slot-btn"
                                 onClick={() =>
-                                  handleMultiChannelControl(
+                                  void handleMultiChannelControl(
                                     "windowed",
                                     chIdx,
                                     assignedMonIdx
@@ -25987,7 +26945,7 @@ function MainOperatorConsole({
                                 type="button"
                                 className="mini-slot-btn primary"
                                 onClick={() =>
-                                  handleMultiChannelControl(
+                                  void handleMultiChannelControl(
                                     "fullscreen",
                                     chIdx,
                                     assignedMonIdx
@@ -26000,14 +26958,13 @@ function MainOperatorConsole({
                                 type="button"
                                 className="mini-slot-btn"
                                 onClick={() =>
-                                  handleMultiChannelControl(
+                                  void handleMultiChannelControl(
                                     "hide",
                                     chIdx,
                                     assignedMonIdx
                                   )
                                 }
                                 title="해당 송출창 숨기기"
-                                aria-label="해당 송출창 숨기기"
                               >
                                 <WinCloseSvg size={10} />
                               </button>
@@ -26020,109 +26977,87 @@ function MainOperatorConsole({
                 </div>
               </div>
 
-              {/* Block 3: Unified Worship Deck Section & Slide Quick Builder */}
+              {/* Block 3: 빠른 자막 & 말씀 추가 */}
               <div
-                className="inspector-block"
+                className="inspector-block broadcast-inspector-card"
                 style={{
                   flex: 1,
                   display: "flex",
                   flexDirection: "column",
-                  minHeight: "145px",
-                  borderBottom: "none",
+                  minHeight: "185px",
                 }}
               >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                    marginBottom: "5px",
-                    minWidth: 0,
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{
-                      color: "var(--text-main)",
-                      fontWeight: 700,
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    빠른 말씀 · 자막 추가
+                <div className="broadcast-card-header">
+                  <span className="broadcast-card-title">
+                    빠른 자막 &amp; 말씀 추가
                   </span>
-                  <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className={`mini-slot-btn ${
-                        quickBulkLinesPerSlide === 2 ? "primary" : ""
-                      }`}
-                      style={{ height: "20px", padding: "0 6px", fontSize: "9.5px" }}
-                      onClick={() =>
-                        setQuickBulkLinesPerSlide((v) => (v === 2 ? 0 : 2))
-                      }
-                      title="클릭하여 '2줄씩 자동 분할' 또는 '빈 줄(Enter 2번) 분할' 방식을 전환합니다"
-                    >
-                      {quickBulkLinesPerSlide === 2
-                        ? "2줄 분할"
-                        : "빈줄 분할"}
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-slot-btn primary"
-                      style={{ height: "20px", padding: "0 6px", fontSize: "9.5px" }}
-                      onClick={() => openPraiseStudioModal()}
-                      title="찬양 가사 검색 및 2줄 자동 분할 스튜디오 열기"
-                    >
-                      찬양 검색
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className={`mini-slot-btn ${
+                      quickBulkLinesPerSlide === 2 ? "primary" : ""
+                    }`}
+                    style={{ height: "20px", padding: "0 7px", fontSize: "9.5px" }}
+                    onClick={() =>
+                      setQuickBulkLinesPerSlide((v) => (v === 2 ? 0 : 2))
+                    }
+                    title="2줄씩 자동 분할 또는 빈 줄(Enter 2번) 분할 전환"
+                  >
+                    {quickBulkLinesPerSlide === 2 ? "2줄 분할" : "빈줄 분할"}
+                  </button>
                 </div>
+
                 <div
                   style={{
                     display: "flex",
                     flexDirection: "column",
-                    gap: "5px",
+                    gap: "6px",
                     flex: 1,
                     minHeight: 0,
                   }}
                 >
-                  {/* Quick 1-Second Bible Scripture Verse Input Row */}
                   <div className="bible-quick-inspector-row">
                     <input
                       type="text"
                       className="studio-input"
-                      style={{ height: "25px", padding: "0 7px", fontSize: "11px" }}
+                      style={{
+                        height: "28px",
+                        padding: "0 8px",
+                        fontSize: "11.5px",
+                      }}
                       value={bibleQuickRefInput}
                       onChange={(e) => setBibleQuickRefInput(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
-                          handleQuickBibleRefAdd(bibleQuickRefInput, true, false);
+                          void handleQuickBibleRefAdd(
+                            bibleQuickRefInput,
+                            true,
+                            false
+                          );
                         }
                       }}
-                      placeholder="성경 구절 즉시 추가 (예: 창 1:1-5, 요 3:16)"
-                      title="성경 구절(예: 창 1:1-5, 시 23:1-6, 요 3:16)을 입력하고 Enter를 누르면 즉시 새 말씀 섹션이 생성됩니다"
+                      placeholder="성경 구절 검색 (예: 창세기 1:1, 요 3:16)"
                     />
                     <button
                       type="button"
                       className="mini-slot-btn primary"
-                      style={{ height: "25px", padding: "0 7px" }}
+                      style={{ height: "28px", padding: "0 8px" }}
                       onClick={() =>
-                        handleQuickBibleRefAdd(bibleQuickRefInput, true, false)
+                        void handleQuickBibleRefAdd(
+                          bibleQuickRefInput,
+                          true,
+                          false
+                        )
                       }
-                      title="입력한 성경 구절로 새 [말씀] 섹션 즉시 추가"
                     >
                       구절 추가
                     </button>
                     <button
                       type="button"
                       className="mini-slot-btn"
-                      style={{ height: "25px", padding: "0 7px" }}
+                      style={{ height: "28px", padding: "0 7px" }}
                       onClick={openBibleStudioModal}
-                      title="성경 66권 전체 탐색 및 단어 검색 스튜디오 열기"
+                      title="성경 66권 전체 스튜디오 열기"
                     >
                       성경 창
                     </button>
@@ -26131,14 +27066,14 @@ function MainOperatorConsole({
                   <div
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "80px minmax(0, 1fr) 64px",
+                      gridTemplateColumns: "74px minmax(0, 1fr) 64px",
                       gap: "4px",
                       alignItems: "center",
                     }}
                   >
                     <select
                       className="compact-select"
-                      style={{ height: "26px", borderRadius: "4px", width: "100%" }}
+                      style={{ height: "26px", width: "100%" }}
                       value={bulkTargetCategory}
                       onChange={(e) => setBulkTargetCategory(e.target.value)}
                     >
@@ -26153,7 +27088,7 @@ function MainOperatorConsole({
                       style={{ height: "26px", padding: "0 7px" }}
                       value={newDeckTitleInput}
                       onChange={(e) => setNewDeckTitleInput(e.target.value)}
-                      placeholder="순서 제목 (예: 은혜 아니면)"
+                      placeholder="새 순서 제목 (비우면 현재 순서)"
                     />
                     <input
                       type="text"
@@ -26164,68 +27099,78 @@ function MainOperatorConsole({
                       placeholder="태그"
                     />
                   </div>
+
                   <textarea
                     className="studio-textarea"
-                    style={{ flex: 1, minHeight: "54px", resize: "none" }}
+                    style={{ flex: 1, minHeight: "62px", resize: "none" }}
                     value={newLyricBulk}
                     onChange={(e) => setNewLyricBulk(e.target.value)}
-                    placeholder={
-                      quickBulkLinesPerSlide === 2
-                        ? "찬양·기도·말씀·광고 내용을 붙여넣으세요.\n자동으로 2줄씩 나누어 여러 슬라이드로 생성됩니다."
-                        : "찬양·기도·말씀·광고 내용을 붙여넣으세요.\n빈 줄(Enter 2번)로 구분하면 여러 슬라이드로 자동 생성됩니다."
-                    }
+                    placeholder="자막 직접 입력 (찬양 가사 · 기도문 · 광고 내용을 입력하거나 붙여넣으세요)"
                   />
-                  <div className="display-control-grid" style={{ marginTop: 0 }}>
+
+                  <div className="broadcast-quick-cta-grid">
                     <button
                       type="button"
-                      className="btn-pill sage-accent"
-                      style={{ height: "26px", padding: "0 6px", fontSize: "10.5px" }}
-                      onClick={() =>
-                        handleAddBulkSlides(false, activeDeck.category)
-                      }
-                      title={`현재 선택된 [${activeDeck.category}] ${activeDeck.title} 순서 끝에 슬라이드를 추가합니다`}
+                      className="broadcast-quick-cta-btn is-primary"
+                      onClick={handleQuickImmediateBroadcast}
+                      title="입력한 자막 또는 성경 구절을 추가함과 동시에 첫 슬라이드를 즉시 라이브 송출합니다"
                     >
-                      + 현재 순서에 추가
+                      <BroadcastSendBoltSvg size={13} />
+                      <span>즉시 송출</span>
                     </button>
                     <button
                       type="button"
-                      className="btn-pill primary-indigo"
-                      style={{ height: "26px", padding: "0 6px", fontSize: "10.5px" }}
-                      onClick={() =>
-                        handleAddBulkSlides(true, bulkTargetCategory)
-                      }
-                      title={`[${bulkTargetCategory}] 분류로 새 예배 순서를 생성합니다`}
+                      className="broadcast-quick-cta-btn"
+                      onClick={handleQuickAppendToOrder}
+                      title="현재 송출 화면을 변경하지 않고 입력한 자막/구절을 예배 순서에 안전하게 추가합니다"
                     >
-                      + [{bulkTargetCategory}] 새 순서 추가
+                      <BroadcastPlusSvg size={13} />
+                      <span>순서에 추가</span>
                     </button>
                   </div>
                 </div>
               </div>
             </aside>
           </div>
+        </div>
+      </div>
 
-          {/* Bottom 24px Fixed Studio Telemetry Bar */}
+      {/* Bottom 26px Full-Width Broadcast Telemetry Footer */}
+      {(() => {
+        const isFooterLive =
+          (!isTextCleared && Boolean(currentLiveSlide)) ||
+          (activePlaybackRole === "foreground" &&
+            activeMediaKind === "video") ||
+          anyFullscreenOutput;
+        return (
           <footer className="status-footer">
             <div
               className="status-footer-left"
-              title={`출력 ${videoHealth.resolution} · GPU ${gpuRendererName}`}
+              title={`출력 ${videoHealth.resolution} · GPU ${gpuRendererName} · 단축키 ${
+                isTypingFocus ? "입력 잠금" : "활성"
+              }`}
             >
-              출력 {videoHealth.resolution} · 드롭 {videoHealth.dropped_frames} · 전환{" "}
-              {switchLatencyMs}ms · GPU {gpuRendererName}
+              OUTPUT: {videoHealth.resolution} @ 60fps &nbsp;|&nbsp; GPU:{" "}
+              {gpuRendererName} &nbsp;|&nbsp; LATENCY: {switchLatencyMs}ms
+              &nbsp;|&nbsp; DROP: {videoHealth.dropped_frames} &nbsp;|&nbsp;
+              모니터: {Math.max(1, monitors.length)}대
             </div>
             <div className="status-footer-right">
-              {externalMediaItems.length > 0
-                ? `원본 ${externalMediaItems.length}개 · `
-                : ""}
-              {sourceFolderItems.length > 0
-                ? `source ${sourceFolderItems.length}개 · `
-                : ""}
-              모니터 {Math.max(1, monitors.length)}대 · 단축키{" "}
-              {isTypingFocus ? "입력 잠금" : "활성"}
+              <span>
+                dohyunlim/radiant-presenter · v
+                {appUpdateStatus.current_version || "0.2.1"}
+              </span>
+              <span
+                className={`footer-broadcast-badge ${
+                  isFooterLive ? "is-live" : ""
+                }`}
+              >
+                {isFooterLive ? "BROADCAST LIVE" : "STANDBY"}
+              </span>
             </div>
           </footer>
-        </div>
-      </div>
+        );
+      })()}
     </div>
   );
 }

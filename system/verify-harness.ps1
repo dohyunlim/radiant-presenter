@@ -205,7 +205,16 @@ $RequiredTsxTokens = @(
     "update-tab-new-badge",
     "update-center-tab-root",
     "update-primary-cta-btn",
-    "open_external_url"
+    "open_external_url",
+    "getBroadcastSlideTone",
+    "isFocusedDeckView",
+    "broadcast-top-header",
+    "broadcast-order-card",
+    "broadcast-slides-grid",
+    "broadcast-master-2x2",
+    "next-order-preview-bar",
+    "media-add-dashed-card",
+    "broadcast-vu-meter"
 )
 
 foreach ($token in $RequiredTsxTokens) {
@@ -303,7 +312,19 @@ $RequiredCssTokens = @(
     ".update-center-tab-root",
     ".update-studio-card",
     ".update-primary-cta-btn",
-    ".update-stage-pill"
+    ".update-stage-pill",
+    "--broadcast-cyan",
+    ".broadcast-top-header",
+    ".broadcast-order-card",
+    ".broadcast-slides-grid",
+    ".tone-verse",
+    ".tone-chorus",
+    ".tone-bridge",
+    ".tone-outro",
+    ".broadcast-master-2x2",
+    ".next-order-preview-bar",
+    ".media-add-dashed-card",
+    ".broadcast-vu-meter"
 )
 
 foreach ($token in $RequiredCssTokens) {

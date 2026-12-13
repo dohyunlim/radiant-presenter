@@ -1,7 +1,12 @@
-# Radiant Presenter (레이디언트 프레젠터)
+# Radiant Presenter (레이디언트 프레젠터 · Broadcast Edition v0.2.1)
 
-교회 예배 방송실 환경에 최적화된 **초저지연 예배 자막 · 성경 · 유성 동영상 통합 송출 시스템**입니다.  
+교회 예배 방송실 환경에 최적화된 **고가독성 브로드캐스트 다크 콘솔 · 초저지연 예배 자막 · 성경 · 유성 동영상 통합 송출 시스템**입니다.  
 별도의 무거운 외부 프로그램 없이 **새찬송가 645장 전곡, CCM 4,200여 곡(총 4,880곡), 성경 66권 3종 역본(개역개정·개역한글·NIV)**이 기본 내장되어 있어 인터넷이 연결되지 않은 예배실에서도 즉시 찬양과 말씀을 검색하고 프로젝터·LED 스크린으로 송출할 수 있습니다.
+
+> **v0.2.1 Broadcast Edition 주요 개편 내역**
+> - **고가독성 브로드캐스트 콘솔 UI 전면 업그레이드**: 어두운 방송실에서도 눈이 편안한 딥 네이비·슬레이트 스튜디오 컬러와 `54px` 통합 상단 송출 헤더(`예배 송출 / WorshipNote 콘티 / 찬양 검색 / 성경 말씀 / 자막배경 / 업데이트`), 실시간 `[ON AIR]` 마스터 탈리 표시줄을 적용했습니다.
+> - **구간별 시맨틱 컬러 슬라이드 카드 & 집중/연속 보기**: 가사 가독성을 방해하던 카드 배경 사진을 제거하고 구간별 스튜디오 컬러 카드(`VERSE` 딥 틸 · `CHORUS` 로열 바이올렛 · `BRIDGE` 웜 브론즈 · `OUTRO/기도/광고` 에메랄드 슬레이트) 및 시안(`#38BDF8`) 라이브 송출 하이라이트, **`[집중 보기 | 전체 연속]`** 모드와 **`다음 순서 이어보기`** 배너를 제공합니다.
+> - **2줄 카드형 예배 순서 리스트 & 2×2 송출 마스터 컨트롤**: 좌측 `268px` 2줄 카드형 순서 리스트(마우스 드래그 이동 및 `+ 새 예배 순서 추가`)와 우측 `360px` 실시간 송출 모니터(`PROGRAM 1` 타임코드·레벨 미터), 직관적인 **2×2 송출 마스터 컨트롤(`송출 화면 전환` · `자막 오버레이` · `블랙아웃` · `전체 초기화`)**, **`즉시 송출 / + 순서에 추가`** 빠른 자막 패널을 지원합니다.
 
 ---
 
@@ -144,7 +149,7 @@ powershell -ExecutionPolicy Bypass -File ".\system\publish-release.ps1" -Version
 powershell -ExecutionPolicy Bypass -File ".\system\verify-harness.ps1"
 
 # 배포용 새 버전 원클릭 빌드 및 릴리스 검증 (DryRun 테스트)
-powershell -ExecutionPolicy Bypass -File ".\system\publish-release.ps1" -Version 0.2.0 -DryRun
+powershell -ExecutionPolicy Bypass -File ".\system\publish-release.ps1" -Version 0.2.1 -DryRun
 
 # Windows NSIS 설치 파일 및 실행 파일 수동 빌드
 Set-Location ".\system"

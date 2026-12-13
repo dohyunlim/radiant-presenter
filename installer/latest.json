@@ -1,14 +1,14 @@
 {
-    "version":  "0.2.0",
-    "tag":  "v0.2.0",
+    "version":  "0.2.1",
+    "tag":  "v0.2.1",
     "github_repo":  "dohyunlim/radiant-presenter",
-    "title":  "Radiant Presenter v0.2.0",
-    "notes":  "GitHub 공식 다운로드 연동, 프로그램 내 [업데이트] 탭 원클릭 자동 업데이트, WorshipNote 주차별 콘티 연동, 전체화면 클린 송출 및 한글 자막 렌더링 개선",
-    "published_at":  "2026-12-13T06:20:03Z",
-    "setup_file":  "Radiant Presenter_0.2.0_x64-setup.exe",
-    "setup_size_bytes":  5719222,
-    "setup_zip_file":  "Radiant Presenter_0.2.0_x64-setup.zip",
-    "setup_zip_size_bytes":  5703277,
+    "title":  "Radiant Presenter v0.2.1",
+    "notes":  "브로드캐스트 에디션 고가독성 UI 전면 개편 (구간별 컬러 슬라이드 카드, 2줄 카드형 예배 순서 리스트, 2x2 송출 마스터 컨트롤, 집중/연속 보기 및 다음 순서 이어보기)",
+    "published_at":  "2026-12-13T11:15:12Z",
+    "setup_file":  "Radiant Presenter_0.2.1_x64-setup.exe",
+    "setup_size_bytes":  5724388,
+    "setup_zip_file":  "Radiant Presenter_0.2.1_x64-setup.zip",
+    "setup_zip_size_bytes":  5708445,
     "portable_file":  "Radiant Presenter.exe",
-    "portable_size_bytes":  20108288
+    "portable_size_bytes":  20113920
 }
