@@ -4,11 +4,11 @@
     "github_repo":  "dohyunlim/radiant-presenter",
     "title":  "Radiant Presenter v0.2.2",
     "notes":  "뉴트럴 다크(Neutral Dark) 무채색 방송 스튜디오 테마, 1px 직선 패널 분할, 무테두리 예배 순서 리스트, 24px 상단 컬러 헤더 슬라이드 카드 및 강조색 다이어트 적용",
-    "published_at":  "2026-12-13T12:04:33Z",
+    "published_at":  "2026-12-13T12:12:50Z",
     "setup_file":  "Radiant Presenter_0.2.2_x64-setup.exe",
-    "setup_size_bytes":  5724441,
+    "setup_size_bytes":  5724389,
     "setup_zip_file":  "Radiant Presenter_0.2.2_x64-setup.zip",
-    "setup_zip_size_bytes":  5708502,
+    "setup_zip_size_bytes":  5708451,
     "portable_file":  "Radiant Presenter.exe",
     "portable_size_bytes":  20114432
 }
