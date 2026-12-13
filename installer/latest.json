@@ -4,11 +4,11 @@
     "github_repo":  "dohyunlim/radiant-presenter",
     "title":  "Radiant Presenter v0.2.3",
     "notes":  "메인 슬라이드 자막 크기 실시간 비례 연동, 슬라이드별 적용 배경 영상 썸네일·이름 표시 복원, 마우스 드래그 앤 드랍 즉시 이동 개선, 영어 찬양·Hillsong·Gospel(Kirk Franklin - Wanna Be Happy? 등) 내장 가사 및 글로벌 온라인 가사 검색 추가",
-    "published_at":  "2026-12-13T13:00:30Z",
+    "published_at":  "2026-12-13T13:06:00Z",
     "setup_file":  "Radiant Presenter_0.2.3_x64-setup.exe",
-    "setup_size_bytes":  5817226,
+    "setup_size_bytes":  5817432,
     "setup_zip_file":  "Radiant Presenter_0.2.3_x64-setup.zip",
-    "setup_zip_size_bytes":  5801306,
+    "setup_zip_size_bytes":  5801520,
     "portable_file":  "Radiant Presenter.exe",
     "portable_size_bytes":  20227584
 }
