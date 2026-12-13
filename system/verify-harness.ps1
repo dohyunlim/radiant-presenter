@@ -217,7 +217,18 @@ $RequiredTsxTokens = @(
     "broadcast-vu-meter",
     "isBgTransportExpanded",
     "isMonitorDrawerOpen",
-    "radiant_media_bin_height_v3"
+    "radiant_media_bin_height_v3",
+    "cardPreviewFontPx",
+    "slideEff.fontSize",
+    "broadcast-scope-cycle-btn",
+    "slide-footer-bg-thumb",
+    "is-lyric-underlay",
+    "dragOverSlidePos",
+    "is-drop-before",
+    "is-drop-after",
+    "isEnglishPraiseTrack",
+    "normalizePraiseSearchText",
+    "영어 · Hillsong"
 )
 
 foreach ($token in $RequiredTsxTokens) {
@@ -331,7 +342,15 @@ $RequiredCssTokens = @(
     ".media-add-dashed-card",
     ".broadcast-vu-meter",
     ".program-bg-transport-btn",
-    ".broadcast-monitor-drawer-toggle"
+    ".broadcast-monitor-drawer-toggle",
+    ".broadcast-scope-cycle-btn",
+    ".slide-bg-cue-strip.is-lyric-underlay",
+    ".slide-footer-bg-thumb",
+    ".slide-footer-bg-name",
+    ".slide-footer-bg-tag",
+    ".slide-card.is-drop-before",
+    ".slide-card.is-drop-after",
+    ".slide-drop-edge-pill"
 )
 
 foreach ($token in $RequiredCssTokens) {
@@ -481,6 +500,10 @@ if ($CatalogRaw -match "kumimoji|srgbClr|outerShdw|defRPr|<a:") {
 $CatalogJson = $CatalogRaw | ConvertFrom-Json
 if ($CatalogJson.hymnCount -ne 645 -or $CatalogJson.ccmCount -lt 4200) {
     Write-Host "[FAIL] Praise catalog counts invalid! Expected 645 hymns and >=4200 CCM songs, got hymnCount=$($CatalogJson.hymnCount), ccmCount=$($CatalogJson.ccmCount)" -ForegroundColor Red
+    exit 1
+}
+if (-not $CatalogRaw.Contains("Wanna Be Happy?") -or -not $CatalogRaw.Contains("Kirk Franklin")) {
+    Write-Host "[FAIL] Missing English Gospel/Hillsong catalog songs ('Wanna Be Happy?' / 'Kirk Franklin') in $CatalogPath!" -ForegroundColor Red
     exit 1
 }
 if (-not (Test-Path "public/radiant-icon.png") -or -not (Test-Path "src-tauri/icons/icon.ico")) {

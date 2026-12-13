@@ -186,12 +186,14 @@ pub struct DecksSyncPayload {
     pub decks_json: String,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct PraiseLyricsSearchItem {
     pub track_id: String,
     pub title: String,
     pub artist: String,
     pub album: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_lyrics: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2934,11 +2936,291 @@ fn parse_bugs_track_rows(
             title: title_val,
             artist: artist_val,
             album: album_val,
+            offline_lyrics: None,
         });
         if out.len() >= 30 {
             break;
         }
     }
+}
+
+fn is_lrc_time_tag_inner(inner: &str) -> bool {
+    let t = inner.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let Some((before_colon, after_colon)) = t.split_once(':') else {
+        return false;
+    };
+    !before_colon.is_empty()
+        && !after_colon.is_empty()
+        && before_colon.chars().all(|c| c.is_ascii_digit())
+        && after_colon
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == ':' || c == '.')
+        && after_colon.chars().any(|c| c.is_ascii_digit())
+}
+
+fn is_lrc_metadata_line(trimmed: &str) -> bool {
+    if !(trimmed.starts_with('[') && trimmed.ends_with(']')) || trimmed.len() < 4 {
+        return false;
+    }
+    let inner = &trimmed[1..trimmed.len() - 1];
+    if inner.contains('[') || inner.contains(']') {
+        return false;
+    }
+    let Some((raw_key, _)) = inner.split_once(':') else {
+        return false;
+    };
+    let key = raw_key.trim().to_ascii_lowercase();
+    matches!(
+        key.as_str(),
+        "ar" | "ti"
+            | "al"
+            | "au"
+            | "by"
+            | "length"
+            | "offset"
+            | "re"
+            | "ve"
+            | "id"
+            | "tool"
+            | "la"
+            | "lr"
+            | "ist"
+            | "author"
+            | "artist"
+            | "title"
+            | "album"
+            | "composer"
+            | "lyricist"
+            | "version"
+            | "encoding"
+    )
+}
+
+fn strip_inline_lrc_time_tags(line: &str) -> (String, bool) {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    let mut stripped_any = false;
+
+    while !rest.is_empty() {
+        let next_open = rest.find(|c| c == '[' || c == '<');
+        let Some(open_idx) = next_open else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..open_idx]);
+        let open_ch = rest.as_bytes()[open_idx] as char;
+        let close_ch = if open_ch == '[' { ']' } else { '>' };
+        let after_open = &rest[open_idx + 1..];
+        if let Some(close_rel) = after_open.find(close_ch) {
+            let candidate = &after_open[..close_rel];
+            if is_lrc_time_tag_inner(candidate) {
+                stripped_any = true;
+                rest = &after_open[close_rel + 1..];
+                continue;
+            }
+        }
+        out.push(open_ch);
+        rest = after_open;
+    }
+
+    (out, stripped_any)
+}
+
+fn strip_lrc_timestamps(raw: &str) -> String {
+    let normalized = raw
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+
+    let mut lines_out: Vec<String> = Vec::new();
+    let mut had_any_timestamp = false;
+
+    for raw_line in normalized.split('\n') {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            if !lines_out.is_empty() && !lines_out.last().map(|s| s.is_empty()).unwrap_or(true) {
+                lines_out.push(String::new());
+            }
+            continue;
+        }
+        if is_lrc_metadata_line(trimmed) {
+            continue;
+        }
+        let (without_tags, stripped_line_ts) = strip_inline_lrc_time_tags(trimmed);
+        if stripped_line_ts {
+            had_any_timestamp = true;
+        }
+        let clean_line = without_tags.trim();
+        if clean_line.is_empty() {
+            // An empty timestamped line (e.g. "[00:32.00]") marks an instrumental / stanza break
+            if stripped_line_ts
+                && !lines_out.is_empty()
+                && !lines_out.last().map(|s| s.is_empty()).unwrap_or(true)
+            {
+                lines_out.push(String::new());
+            }
+            continue;
+        }
+        lines_out.push(clean_line.to_string());
+    }
+
+    while lines_out.last().map(|s| s.is_empty()).unwrap_or(false) {
+        lines_out.pop();
+    }
+
+    // If synced LRC had zero blank lines across >= 8 lyric lines, group cleanly into 4-line stanzas
+    let has_stanza_break = lines_out.iter().any(|s| s.is_empty());
+    if had_any_timestamp && !has_stanza_break && lines_out.len() >= 8 {
+        let mut grouped: Vec<String> = Vec::with_capacity(lines_out.len() + lines_out.len() / 4);
+        for (idx, line) in lines_out.into_iter().enumerate() {
+            if idx > 0 && idx % 4 == 0 {
+                grouped.push(String::new());
+            }
+            grouped.push(line);
+        }
+        return grouped.join("\n");
+    }
+
+    lines_out.join("\n")
+}
+
+fn make_praise_track_dedup_key(title: &str, artist: &str) -> String {
+    let norm_part = |s: &str| -> String {
+        let mut buf = String::with_capacity(s.len());
+        let mut prev_space = false;
+        for c in s.trim().chars() {
+            if c.is_whitespace() {
+                if !prev_space {
+                    buf.push(' ');
+                    prev_space = true;
+                }
+            } else if !matches!(c, '?' | '!' | '\'' | '\u{2019}' | ',' | '.' | '"') {
+                for lc in c.to_lowercase() {
+                    buf.push(lc);
+                }
+                prev_space = false;
+            }
+        }
+        buf.trim().to_string()
+    };
+    format!("{}||{}", norm_part(title), norm_part(artist))
+}
+
+fn extract_clean_lrclib_lyrics(item: &serde_json::Value) -> Option<String> {
+    if item
+        .get("instrumental")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+
+    if let Some(plain) = item.get("plainLyrics").and_then(|v| v.as_str()) {
+        let cleaned = strip_lrc_timestamps(plain);
+        if !cleaned.is_empty() {
+            return Some(cleaned);
+        }
+    }
+
+    if let Some(synced) = item.get("syncedLyrics").and_then(|v| v.as_str()) {
+        let cleaned = strip_lrc_timestamps(synced);
+        if !cleaned.is_empty() {
+            return Some(cleaned);
+        }
+    }
+
+    None
+}
+
+fn parse_lrclib_search_json(
+    json_raw: &str,
+    seen_keys: &mut std::collections::HashSet<String>,
+    out: &mut Vec<PraiseLyricsSearchItem>,
+) {
+    let cleaned_json = json_raw.trim_start_matches('\u{feff}').trim();
+    if cleaned_json.is_empty() {
+        return;
+    }
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(cleaned_json)
+    else {
+        return;
+    };
+
+    let mut added = 0usize;
+    for item in items {
+        let id_str = item
+            .get("id")
+            .and_then(|v| {
+                v.as_u64()
+                    .map(|n| n.to_string())
+                    .or_else(|| v.as_i64().filter(|&n| n > 0).map(|n| n.to_string()))
+                    .or_else(|| v.as_str().map(|s| s.trim().to_string()))
+            })
+            .unwrap_or_default();
+        if id_str.is_empty() {
+            continue;
+        }
+
+        let title = item
+            .get("trackName")
+            .and_then(|v| v.as_str())
+            .or_else(|| item.get("name").and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            continue;
+        }
+
+        let Some(cleaned_lyrics) = extract_clean_lrclib_lyrics(&item) else {
+            continue;
+        };
+        if cleaned_lyrics.chars().count() < 20 {
+            continue;
+        }
+
+        let artist = item
+            .get("artistName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let album = item
+            .get("albumName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        let dedup_key = make_praise_track_dedup_key(&title, &artist);
+        if !seen_keys.insert(dedup_key) {
+            continue;
+        }
+
+        out.push(PraiseLyricsSearchItem {
+            track_id: format!("lrclib-{}", id_str),
+            title,
+            artist,
+            album,
+            offline_lyrics: Some(cleaned_lyrics),
+        });
+        added += 1;
+        if added >= 25 {
+            break;
+        }
+    }
+}
+
+fn parse_lrclib_single_track_lyrics(json_raw: &str) -> Option<String> {
+    let cleaned_json = json_raw.trim_start_matches('\u{feff}').trim();
+    if cleaned_json.is_empty() {
+        return None;
+    }
+    let val = serde_json::from_str::<serde_json::Value>(cleaned_json).ok()?;
+    extract_clean_lrclib_lyrics(&val)
 }
 
 #[tauri::command]
@@ -2950,24 +3232,81 @@ async fn search_praise_lyrics_online(query: String) -> Result<Vec<PraiseLyricsSe
 
     tauri::async_runtime::spawn_blocking(move || {
         let encoded = percent_encode_utf8(&trimmed);
-        let mut results: Vec<PraiseLyricsSearchItem> = Vec::new();
-        let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let has_hangul = trimmed.chars().any(is_hangul_char);
 
-        // 1. Search by Lyrics & Track Title on Bugs Music (guarantees tracks with lyrics appear first)
-        let lyrics_url = format!("https://music.bugs.co.kr/search/lyrics?q={}", encoded);
-        if let Ok(html) = fetch_remote_html_utf8(&lyrics_url) {
-            parse_bugs_track_rows(&html, &mut seen_ids, &mut results);
+        let (lrclib_items, bugs_items) = std::thread::scope(|s| {
+            let encoded_lrc = encoded.clone();
+            let lrc_handle = s.spawn(move || {
+                let mut lrc_out: Vec<PraiseLyricsSearchItem> = Vec::new();
+                let mut lrc_seen: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+                let lrc_url = format!("https://lrclib.net/api/search?q={}", encoded_lrc);
+                if let Ok(json_raw) = fetch_remote_html_utf8(&lrc_url) {
+                    parse_lrclib_search_json(&json_raw, &mut lrc_seen, &mut lrc_out);
+                }
+                lrc_out
+            });
+
+            let encoded_bugs = encoded;
+            let bugs_handle = s.spawn(move || {
+                let mut bugs_out: Vec<PraiseLyricsSearchItem> = Vec::new();
+                let mut bugs_seen_ids: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+
+                // 1. Search by Lyrics & Track Title on Bugs Music
+                let lyrics_url =
+                    format!("https://music.bugs.co.kr/search/lyrics?q={}", encoded_bugs);
+                if let Ok(html) = fetch_remote_html_utf8(&lyrics_url) {
+                    parse_bugs_track_rows(&html, &mut bugs_seen_ids, &mut bugs_out);
+                }
+
+                // 2. Also search by Track Title if more results are helpful
+                if bugs_out.len() < 15 {
+                    let track_url =
+                        format!("https://music.bugs.co.kr/search/track?q={}", encoded_bugs);
+                    if let Ok(html) = fetch_remote_html_utf8(&track_url) {
+                        parse_bugs_track_rows(&html, &mut bugs_seen_ids, &mut bugs_out);
+                    }
+                }
+                bugs_out
+            });
+
+            let lrc_res = lrc_handle.join().unwrap_or_default();
+            let bugs_res = bugs_handle.join().unwrap_or_default();
+            (lrc_res, bugs_res)
+        });
+
+        let (primary, secondary) = if has_hangul {
+            (bugs_items, lrclib_items)
+        } else {
+            (lrclib_items, bugs_items)
+        };
+
+        let mut merged: Vec<PraiseLyricsSearchItem> =
+            Vec::with_capacity(primary.len() + secondary.len());
+        let mut key_to_index: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+
+        for item in primary {
+            let key = make_praise_track_dedup_key(&item.title, &item.artist);
+            let idx = merged.len();
+            key_to_index.entry(key).or_insert(idx);
+            merged.push(item);
         }
-
-        // 2. Also search by Track Title if more results are helpful
-        if results.len() < 15 {
-            let track_url = format!("https://music.bugs.co.kr/search/track?q={}", encoded);
-            if let Ok(html) = fetch_remote_html_utf8(&track_url) {
-                parse_bugs_track_rows(&html, &mut seen_ids, &mut results);
+        for item in secondary {
+            let key = make_praise_track_dedup_key(&item.title, &item.artist);
+            if let Some(&existing_idx) = key_to_index.get(&key) {
+                if merged[existing_idx].offline_lyrics.is_none() && item.offline_lyrics.is_some() {
+                    merged[existing_idx].offline_lyrics = item.offline_lyrics;
+                }
+            } else {
+                let idx = merged.len();
+                key_to_index.insert(key, idx);
+                merged.push(item);
             }
         }
 
-        Ok(results)
+        Ok(merged)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2975,7 +3314,27 @@ async fn search_praise_lyrics_online(query: String) -> Result<Vec<PraiseLyricsSe
 
 #[tauri::command]
 async fn fetch_praise_track_lyrics(track_id: String) -> Result<String, String> {
-    let clean_id: String = track_id.chars().filter(|c| c.is_ascii_digit()).collect();
+    let trimmed_id = track_id.trim();
+    if let Some(lrc_tail) = trimmed_id.strip_prefix("lrclib-") {
+        let clean_lrc_id: String = lrc_tail.chars().filter(|c| c.is_ascii_digit()).collect();
+        if clean_lrc_id.is_empty() {
+            return Err("유효하지 않은 곡 ID입니다.".to_string());
+        }
+        return tauri::async_runtime::spawn_blocking(move || {
+            let url = format!("https://lrclib.net/api/get/{}", clean_lrc_id);
+            let json_raw = fetch_remote_html_utf8(&url)?;
+            if let Some(lyrics) = parse_lrclib_single_track_lyrics(&json_raw) {
+                if !lyrics.is_empty() {
+                    return Ok(lyrics);
+                }
+            }
+            Err("이 음원에는 등록된 가사가 없습니다. 검색 결과의 다른 버전(다른 앨범/찬양팀)을 선택해 주세요.".to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+
+    let clean_id: String = trimmed_id.chars().filter(|c| c.is_ascii_digit()).collect();
     if clean_id.is_empty() {
         return Err("유효하지 않은 곡 ID입니다.".to_string());
     }
@@ -6199,12 +6558,13 @@ mod tests {
         derive_neon_http_sql_endpoint, detect_monitor_primary_flags_from_tuples,
         format_unix_secs_iso8601, list_custom_fonts_in_dir, load_praise_overrides_from_dir,
         load_worshipnote_cache_from_dir, normalize_and_sort_system_font_names,
-        parse_worshipnote_sync_payload, percent_decode_utf8, resolve_custom_fonts_dir,
-        sanitize_custom_font_filename, save_custom_font_in_dir, save_worshipnote_cache_to_dir,
+        parse_lrclib_search_json, parse_lrclib_single_track_lyrics, parse_worshipnote_sync_payload,
+        percent_decode_utf8, resolve_custom_fonts_dir, sanitize_custom_font_filename,
+        save_custom_font_in_dir, save_worshipnote_cache_to_dir,
         select_broadcast_all_monitor_indices, select_default_fullscreen_monitor_index,
-        upsert_praise_override_in_dir, MonitorInfo, PraiseSongOverrideEntry,
-        UploadCustomFontPayload, WorshipNoteSyncRequest, WEBVIEW2_BROWSER_ARGS,
-        WORSHIPNOTE_SCORES_SQL, WORSHIPNOTE_SETLISTS_SQL,
+        strip_lrc_timestamps, upsert_praise_override_in_dir, MonitorInfo, PraiseLyricsSearchItem,
+        PraiseSongOverrideEntry, UploadCustomFontPayload, WorshipNoteSyncRequest,
+        WEBVIEW2_BROWSER_ARGS, WORSHIPNOTE_SCORES_SQL, WORSHIPNOTE_SETLISTS_SQL,
     };
     use std::fs;
     use std::path::PathBuf;
@@ -6914,5 +7274,136 @@ mod tests {
         assert!(actual.contains("--disable-renderer-backgrounding"));
         assert!(actual.contains("--disable-background-timer-throttling"));
         assert!(actual.contains("CalculateNativeWinOcclusion"));
+    }
+
+    #[test]
+    fn strip_lrc_timestamps_cleans_metadata_tags_and_preserves_stanzas() {
+        let synced = "\u{feff}[ti:Wanna Be Happy?]\r\n\
+            [ar:Kirk Franklin]\r\n\
+            [al:Losing My Religion]\r\n\
+            [by:LRCLIB]\r\n\
+            [00:01.55] The truth can hurt you\r\n\
+            [00:04.20] Or the truth can change you\r\n\
+            [00:07.73] What would truth do to you?\r\n\
+            \r\n\
+            [00:10.64][02:15:30] I just wanna be happy\r\n\
+            [00:14.16] <00:14.16>But if I keep on doing the things\r\n\
+            [00:18.00]\r\n\
+            [00:20.38] [Chorus]\r\n\
+            [00:22] There's no one else I can blame\r\n";
+
+        let cleaned = strip_lrc_timestamps(synced);
+        assert_eq!(
+            cleaned,
+            "The truth can hurt you\n\
+             Or the truth can change you\n\
+             What would truth do to you?\n\n\
+             I just wanna be happy\n\
+             But if I keep on doing the things\n\n\
+             [Chorus]\n\
+             There's no one else I can blame"
+        );
+        assert!(!cleaned.contains("[00:"));
+        assert!(!cleaned.contains("[ti:"));
+        assert!(!cleaned.contains("[ar:"));
+
+        // Continuous synced LRC without explicit blank lines (>= 8 lines) inserts 4-line stanza breaks
+        let wall_lrc = (1..=8)
+            .map(|i| format!("[00:{:02}.10] Praise line {}", i, i))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let grouped = strip_lrc_timestamps(&wall_lrc);
+        assert!(grouped.contains("Praise line 4\n\nPraise line 5"));
+    }
+
+    #[test]
+    fn parse_lrclib_search_json_extracts_kirk_franklin_hillsong_and_deduplicates() {
+        let fixture = r#"[
+          {
+            "id": 27943384,
+            "trackName": "Wanna Be Happy?",
+            "artistName": "Kirk Franklin",
+            "albumName": "Losing My Religion",
+            "instrumental": false,
+            "plainLyrics": "The truth can hurt you\nOr the truth can change you\nWhat would truth do to you?\n\nI just wanna be happy\nBut if I keep on doing the things\nThat keep on bringing me pain",
+            "syncedLyrics": "[00:01.55] The truth can hurt you"
+          },
+          {
+            "id": 27943399,
+            "trackName": "wanna be happy",
+            "artistName": "kirk franklin",
+            "albumName": "Single Edit",
+            "instrumental": false,
+            "plainLyrics": "Duplicate single version that should be deduplicated cleanly by normalized title+artist",
+            "syncedLyrics": null
+          },
+          {
+            "id": 991001,
+            "trackName": "What A Beautiful Name",
+            "artistName": "Hillsong Worship",
+            "albumName": "Let There Be Light",
+            "instrumental": false,
+            "plainLyrics": "",
+            "syncedLyrics": "[ar:Hillsong Worship]\n[00:13.20] You were the Word at the beginning\n[00:19.80] One with God the Lord Most High\n\n[00:26.50] What a beautiful Name it is\n[00:32.90] Nothing compares to this"
+          },
+          {
+            "id": 991002,
+            "trackName": "Oceans (Instrumental)",
+            "artistName": "Hillsong UNITED",
+            "albumName": "Zion",
+            "instrumental": true,
+            "plainLyrics": "Instrumental track with placeholder text longer than twenty chars",
+            "syncedLyrics": null
+          },
+          {
+            "id": 991003,
+            "trackName": "Too Short",
+            "artistName": "Test",
+            "albumName": "Test",
+            "instrumental": false,
+            "plainLyrics": "La la la",
+            "syncedLyrics": null
+          }
+        ]"#;
+
+        let mut seen = std::collections::HashSet::new();
+        let mut results = Vec::new();
+        parse_lrclib_search_json(fixture, &mut seen, &mut results);
+
+        assert_eq!(results.len(), 2);
+
+        assert_eq!(results[0].track_id, "lrclib-27943384");
+        assert_eq!(results[0].title, "Wanna Be Happy?");
+        assert_eq!(results[0].artist, "Kirk Franklin");
+        assert_eq!(results[0].album, "Losing My Religion");
+        let kf_lyrics = results[0].offline_lyrics.as_deref().expect("offline_lyrics set");
+        assert!(kf_lyrics.contains("I just wanna be happy"));
+        assert!(kf_lyrics.contains("What would truth do to you?"));
+
+        // Second track fell back to syncedLyrics and stripped timestamps cleanly
+        assert_eq!(results[1].track_id, "lrclib-991001");
+        assert_eq!(results[1].title, "What A Beautiful Name");
+        let hs_lyrics = results[1].offline_lyrics.as_deref().expect("offline_lyrics set");
+        assert!(hs_lyrics.contains("You were the Word at the beginning"));
+        assert!(hs_lyrics.contains("\n\nWhat a beautiful Name it is"));
+        assert!(!hs_lyrics.contains("[00:"));
+        assert!(!hs_lyrics.contains("[ar:"));
+
+        // Also verify single-track /api/get/{id} parser and serde omission when offline_lyrics is None
+        let single_json = r#"{"id":27943384,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01.55] The truth can hurt you\n[00:04.20] Or the truth can change you"}"#;
+        assert_eq!(
+            parse_lrclib_single_track_lyrics(single_json).as_deref(),
+            Some("The truth can hurt you\nOr the truth can change you")
+        );
+
+        let bugs_item = PraiseLyricsSearchItem {
+            track_id: "12345".to_string(),
+            title: "은혜".to_string(),
+            artist: "손경민".to_string(),
+            album: "은혜".to_string(),
+            offline_lyrics: None,
+        };
+        let serialized_bugs = serde_json::to_string(&bugs_item).unwrap();
+        assert!(!serialized_bugs.contains("offline_lyrics"));
     }
 }

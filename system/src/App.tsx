@@ -1166,10 +1166,31 @@ export function applyPraiseOverrideToItem(
   };
 }
 
+export function isEnglishPraiseTrack(s: PraiseLyricsSearchItem): boolean {
+  if (!s) return false;
+  const tid = s.track_id || "";
+  if (tid.startsWith("eng-") || tid.startsWith("lrclib-")) return true;
+  if (/english|hillsong|gospel|영어|힐송/i.test(s.album || "")) return true;
+  const titleStr = s.title || "";
+  if (/[A-Za-z]{3,}/.test(titleStr) && !/[가-힣]/.test(titleStr)) {
+    return true;
+  }
+  return false;
+}
+
+export function normalizePraiseSearchText(raw: string): string {
+  return (raw || "")
+    .toLowerCase()
+    .replace(/[?!'’‘"“”,.`]+/g, "")
+    .replace(/[\-_/\\()[\]{}:;~·•+|&]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function searchOfflinePraiseCatalog(
   catalog: PraiseCatalogDb | null,
   query: string,
-  categoryFilter: "ALL" | "HYMN" | "CCM",
+  categoryFilter: "ALL" | "HYMN" | "CCM" | "ENG",
   hymnRangeStart: number = 1,
   hymnRangeEnd: number = 645,
   overrides: PraiseSongOverrideEntry[] = []
@@ -1233,6 +1254,8 @@ export function searchOfflinePraiseCatalog(
 
   const mergedHymns = [...customHymns, ...hymnsSource];
   const ccmSource = [...customCcm, ...ccmBase];
+  const engCcmSource = ccmSource.filter((s) => isEnglishPraiseTrack(s));
+  const korCcmSource = ccmSource.filter((s) => !isEnglishPraiseTrack(s));
 
   const q = query.trim();
   if (!q) {
@@ -1243,14 +1266,23 @@ export function searchOfflinePraiseCatalog(
       );
       return [...customHymns, ...rangedHymns];
     }
+    if (categoryFilter === "ENG") {
+      return engCcmSource;
+    }
     if (categoryFilter === "CCM") {
-      return ccmSource;
+      return korCcmSource;
     }
     return [...customCcm, ...customHymns, ...hymnsSource, ...ccmBase];
   }
 
   const qLower = q.toLowerCase();
   const qNoSpace = qLower.replace(/\s+/g, "");
+  const qClean = normalizePraiseSearchText(q);
+  const qCleanNoSpace = qClean.replace(/\s+/g, "");
+  const qTokens = qClean
+    .split(" ")
+    .map((tok) => tok.trim())
+    .filter((tok) => tok.length > 0);
 
   // Check if user searched for a hymn number e.g. "79", "79장", "찬송가 79", "새찬송가 79장", "통일 40"
   const hymnNumMatch = qLower.match(/^(?:새?찬송가?\s*)?(\d{1,3})\s*장?$/);
@@ -1261,8 +1293,10 @@ export function searchOfflinePraiseCatalog(
   const pool: PraiseLyricsSearchItem[] =
     categoryFilter === "HYMN"
       ? mergedHymns
+      : categoryFilter === "ENG"
+      ? engCcmSource
       : categoryFilter === "CCM"
-      ? ccmSource
+      ? korCcmSource
       : [...mergedHymns, ...ccmSource];
 
   const scored: { item: PraiseLyricsSearchItem; score: number }[] = [];
@@ -1271,7 +1305,16 @@ export function searchOfflinePraiseCatalog(
     let score = 0;
     const tLower = song.title.toLowerCase();
     const tNoSpace = tLower.replace(/\s+/g, "");
-    const aLower = song.artist.toLowerCase();
+    const tClean = normalizePraiseSearchText(song.title);
+    const tCleanNoSpace = tClean.replace(/\s+/g, "");
+    const tPureClean = normalizePraiseSearchText(song.title.split("(")[0]);
+    const aLower = (song.artist || "").toLowerCase();
+    const aClean = normalizePraiseSearchText(song.artist || "");
+    const aCleanNoSpace = aClean.replace(/\s+/g, "");
+    const albLower = (song.album || "").toLowerCase();
+    const albClean = normalizePraiseSearchText(song.album || "");
+    const albCleanNoSpace = albClean.replace(/\s+/g, "");
+    const combinedMeta = `${tClean} ${aClean} ${albClean}`;
 
     if (
       targetHymnNo !== null &&
@@ -1284,15 +1327,46 @@ export function searchOfflinePraiseCatalog(
       aLower.includes(`통일 ${targetOldHymnNo}장`)
     ) {
       score = 1900;
-    } else if (tLower === qLower || tNoSpace === qNoSpace) {
+    } else if (
+      tLower === qLower ||
+      tNoSpace === qNoSpace ||
+      (qClean.length > 0 &&
+        (tClean === qClean || tCleanNoSpace === qCleanNoSpace))
+    ) {
       score = 1500;
-    } else if (tLower.startsWith(qLower) || tNoSpace.startsWith(qNoSpace)) {
+    } else if (qClean.length > 0 && tPureClean.length > 0 && tPureClean === qClean) {
+      score = 1460;
+    } else if (
+      tLower.startsWith(qLower) ||
+      tNoSpace.startsWith(qNoSpace) ||
+      (qClean.length > 0 &&
+        (tClean.startsWith(qClean) || tCleanNoSpace.startsWith(qCleanNoSpace)))
+    ) {
       score = 1200;
-    } else if (tLower.includes(qLower) || tNoSpace.includes(qNoSpace)) {
+    } else if (
+      qTokens.length >= 2 &&
+      qTokens.every((tok) => combinedMeta.includes(tok))
+    ) {
+      const matchedTitleTokens = qTokens.filter((tok) =>
+        tClean.includes(tok)
+      ).length;
+      score = 1050 + matchedTitleTokens * 35;
+    } else if (
+      tLower.includes(qLower) ||
+      tNoSpace.includes(qNoSpace) ||
+      (qClean.length > 0 &&
+        (tClean.includes(qClean) || tCleanNoSpace.includes(qCleanNoSpace)))
+    ) {
       score = 900;
     } else if (
       aLower.includes(qLower) ||
-      aLower.replace(/\s+/g, "").includes(qNoSpace)
+      aLower.replace(/\s+/g, "").includes(qNoSpace) ||
+      albLower.includes(qLower) ||
+      (qClean.length > 0 &&
+        (aClean.includes(qClean) ||
+          aCleanNoSpace.includes(qCleanNoSpace) ||
+          albClean.includes(qClean) ||
+          albCleanNoSpace.includes(qCleanNoSpace)))
     ) {
       score = 650;
     } else if (song.offline_lyrics) {
@@ -1302,6 +1376,15 @@ export function searchOfflinePraiseCatalog(
         lLower.replace(/\s+/g, "").includes(qNoSpace)
       ) {
         score = 400;
+      } else if (qClean.length >= 3) {
+        const lClean = normalizePraiseSearchText(song.offline_lyrics);
+        if (
+          lClean.includes(qClean) ||
+          lClean.replace(/\s+/g, "").includes(qCleanNoSpace) ||
+          (qTokens.length >= 2 && qTokens.every((tok) => lClean.includes(tok)))
+        ) {
+          score = 380;
+        }
       }
     }
 
@@ -6969,6 +7052,7 @@ const WorshipMotionCanvas = React.memo(function WorshipMotionCanvas(props: {
         src={cachedUrl}
         alt=""
         className="worship-motion-canvas"
+        draggable={false}
         loading="lazy"
         decoding="async"
       />
@@ -7283,6 +7367,7 @@ const VisualMediaCueThumb = React.memo(function VisualMediaCueThumb(props: {
           src={imgSrc}
           alt={media.name}
           className="visual-cue-thumb-img"
+          draggable={false}
           loading="lazy"
           decoding="async"
         />
@@ -8644,7 +8729,7 @@ function MainOperatorConsole({
   } | null>(null);
   const [toolbarStyleScope, setToolbarStyleScope] = useState<
     "global" | "deck" | "slide"
-  >("deck");
+  >("global");
   const [selectedDeckIds, setSelectedDeckIds] = useState<string[]>([]);
   const lastClickedDeckIdRef = useRef<string | null>(null);
   const selectedDeckIdsRef = useRef<string[]>(selectedDeckIds);
@@ -8690,6 +8775,9 @@ function MainOperatorConsole({
   // Precision Pointer Drag & Drop states for Slides and Decks (Drop-on-Release)
   const [draggingSlideId, setDraggingSlideId] = useState<number | null>(null);
   const [dragOverSlideId, setDragOverSlideId] = useState<number | null>(null);
+  const [dragOverSlidePos, setDragOverSlidePos] = useState<
+    "before" | "after" | null
+  >(null);
   const [draggingDeckId, setDraggingDeckId] = useState<string | null>(null);
   const [dragOverDeckId, setDragOverDeckId] = useState<string | null>(null);
   const [dragOverDeckPos, setDragOverDeckPos] = useState<
@@ -8700,12 +8788,16 @@ function MainOperatorConsole({
     y: 0,
   });
   const dragOverSlideIdRef = useRef<number | null>(null);
+  const dragOverSlidePosRef = useRef<"before" | "after">("before");
   const dragOverDeckIdRef = useRef<string | null>(null);
   const dragOverDeckPosRef = useRef<"before" | "after" | null>(null);
+  const lastSlideDragEndMsRef = useRef<number>(0);
+  const lastDeckDragEndMsRef = useRef<number>(0);
   const sidebarTeamsScrollRef = useRef<HTMLDivElement | null>(null);
-  const reorderSlidesRef = useRef<(sourceId: number, targetId: number) => void>(
-    () => {}
-  );
+  const proUnifiedScrollRef = useRef<HTMLDivElement | null>(null);
+  const reorderSlidesRef = useRef<
+    (sourceId: number, targetId: number, dropPos: "before" | "after") => void
+  >(() => {});
   const reorderDecksRef = useRef<
     (sourceId: string, targetId: string, dropPos: "before" | "after") => void
   >(() => {});
@@ -8929,8 +9021,10 @@ function MainOperatorConsole({
   const [isPraiseCatalogLoading, setIsPraiseCatalogLoading] =
     useState<boolean>(false);
   const [praiseCategoryTab, setPraiseCategoryTab] = useState<
-    "ALL" | "HYMN" | "CCM"
+    "ALL" | "HYMN" | "CCM" | "ENG"
   >("ALL");
+  const praiseAutoSearchSeqRef = useRef<number>(0);
+  const userManuallyPickedLocalRef = useRef<string>("");
   const [praiseHymnRange, setPraiseHymnRange] = useState<[number, number]>([
     1, 645,
   ]);
@@ -11963,33 +12057,214 @@ function MainOperatorConsole({
 
   // Global mousemove / mouseup handler for Precision Drop-on-Release Drag-and-Drop
   useEffect(() => {
-    const handleGlobalMouseMove = (e: MouseEvent) => {
+    const resetActiveDragStates = () => {
+      editorWinDragRef.current = null;
+      if (mediaBinResizeRef.current) {
+        mediaBinResizeRef.current = null;
+        setIsResizingMediaBin(false);
+      }
+      pointerDownSlideRef.current = null;
+      pointerDownDeckRef.current = null;
+      dragOverSlideIdRef.current = null;
+      dragOverSlidePosRef.current = "before";
+      dragOverDeckIdRef.current = null;
+      dragOverDeckPosRef.current = null;
+      setDraggingSlideId(null);
+      setDragOverSlideId(null);
+      setDragOverSlidePos(null);
+      setDraggingDeckId(null);
+      setDragOverDeckId(null);
+      setDragOverDeckPos(null);
+    };
+
+    const handleGlobalMouseUp = () => {
+      if (editorWinDragRef.current) {
+        editorWinDragRef.current = null;
+      }
+      if (mediaBinResizeRef.current) {
+        mediaBinResizeRef.current = null;
+        setIsResizingMediaBin(false);
+      }
+
+      // Execute Slide Reorder ONLY once on mouse release (prevents 2D grid scrambling!)
       if (pointerDownSlideRef.current) {
-        const dx = Math.abs(e.clientX - pointerDownSlideRef.current.startX);
-        const dy = Math.abs(e.clientY - pointerDownSlideRef.current.startY);
-        if (dx > 6 || dy > 6) {
+        const slideDrag = pointerDownSlideRef.current;
+        const targetId = dragOverSlideIdRef.current;
+        const dropPos = dragOverSlidePosRef.current;
+        pointerDownSlideRef.current = null;
+        if (slideDrag.didDrag) {
+          lastSlideDragEndMsRef.current = Date.now();
+          if (targetId !== null && targetId !== slideDrag.id) {
+            reorderSlidesRef.current(slideDrag.id, targetId, dropPos);
+          }
+        }
+      }
+
+      // Execute Deck Reorder ONLY once on mouse release
+      if (pointerDownDeckRef.current) {
+        const deckDrag = pointerDownDeckRef.current;
+        const targetDeckId = dragOverDeckIdRef.current;
+        const targetDeckPos = dragOverDeckPosRef.current;
+        pointerDownDeckRef.current = null;
+        if (deckDrag.didDrag) {
+          lastDeckDragEndMsRef.current = Date.now();
+          if (
+            targetDeckId !== null &&
+            targetDeckPos !== null &&
+            targetDeckId !== deckDrag.id
+          ) {
+            reorderDecksRef.current(deckDrag.id, targetDeckId, targetDeckPos);
+          }
+        }
+      }
+
+      dragOverSlideIdRef.current = null;
+      dragOverSlidePosRef.current = "before";
+      dragOverDeckIdRef.current = null;
+      dragOverDeckPosRef.current = null;
+      setDraggingSlideId(null);
+      setDragOverSlideId(null);
+      setDragOverSlidePos(null);
+      setDraggingDeckId(null);
+      setDragOverDeckId(null);
+      setDragOverDeckPos(null);
+    };
+
+    const handleGlobalMouseMove = (e: MouseEvent) => {
+      // Self-healing release guard: if primary mouse button is already up, finalize immediately
+      if (
+        (pointerDownSlideRef.current ||
+          pointerDownDeckRef.current ||
+          mediaBinResizeRef.current ||
+          editorWinDragRef.current) &&
+        typeof e.buttons === "number" &&
+        (e.buttons & 1) === 0
+      ) {
+        handleGlobalMouseUp();
+        return;
+      }
+
+      if (pointerDownSlideRef.current) {
+        const dx = e.clientX - pointerDownSlideRef.current.startX;
+        const dy = e.clientY - pointerDownSlideRef.current.startY;
+        if (!pointerDownSlideRef.current.didDrag && Math.hypot(dx, dy) >= 5) {
           pointerDownSlideRef.current.didDrag = true;
           setDraggingSlideId(pointerDownSlideRef.current.id);
         }
         if (pointerDownSlideRef.current.didDrag) {
           setDragCursorPos({ x: e.clientX, y: e.clientY });
-          const elUnder = document.elementFromPoint(e.clientX, e.clientY);
-          const cardEl = elUnder?.closest("[data-slide-id]");
-          if (cardEl) {
-            const targetId = Number(cardEl.getAttribute("data-slide-id"));
+
+          // Smooth auto-scroll when dragging near top/bottom edge of slide stage
+          const stageScroller =
+            proUnifiedScrollRef.current ||
+            (document.querySelector(
+              ".pro-unified-scroll"
+            ) as HTMLDivElement | null);
+          if (stageScroller) {
+            const sRect = stageScroller.getBoundingClientRect();
             if (
-              !Number.isNaN(targetId) &&
-              targetId !== pointerDownSlideRef.current.id
+              e.clientY >= sRect.top - 24 &&
+              e.clientY <= sRect.top + 36 &&
+              stageScroller.scrollTop > 0
             ) {
-              dragOverSlideIdRef.current = targetId;
-              setDragOverSlideId(targetId);
-            } else {
-              dragOverSlideIdRef.current = null;
-              setDragOverSlideId(null);
+              stageScroller.scrollTop = Math.max(
+                0,
+                stageScroller.scrollTop - 11
+              );
+            } else if (
+              e.clientY >= sRect.bottom - 36 &&
+              e.clientY <= sRect.bottom + 24
+            ) {
+              stageScroller.scrollTop += 11;
             }
+          }
+
+          const activeSourceId = pointerDownSlideRef.current.id;
+          const movingSlideIds =
+            selectedSlideIdsRef.current.length > 1 &&
+            selectedSlideIdsRef.current.includes(activeSourceId)
+              ? selectedSlideIdsRef.current
+              : [activeSourceId];
+
+          const elUnder = document.elementFromPoint(e.clientX, e.clientY);
+          let resolvedTargetId: number | null = null;
+          let resolvedDropPos: "before" | "after" = "before";
+
+          const directCardEl = elUnder?.closest(
+            "[data-slide-id]"
+          ) as HTMLElement | null;
+          if (directCardEl) {
+            const tid = Number(directCardEl.getAttribute("data-slide-id"));
+            if (!Number.isNaN(tid)) {
+              const rect = directCardEl.getBoundingClientRect();
+              resolvedTargetId = tid;
+              resolvedDropPos =
+                e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+            }
+          } else {
+            // Gap / Empty-Row-Space Fallback inside slide grid or section group
+            const gridContainer = elUnder?.closest(
+              ".broadcast-slides-grid, .pro-section-group"
+            ) as HTMLElement | null;
+            if (gridContainer) {
+              const candidateCards = Array.from(
+                gridContainer.querySelectorAll<HTMLElement>("[data-slide-id]")
+              );
+              if (candidateCards.length > 0) {
+                let bestEl: HTMLElement | null = null;
+                let bestRect: DOMRect | null = null;
+                let bestHorizDist = Infinity;
+
+                for (const cEl of candidateCards) {
+                  const r = cEl.getBoundingClientRect();
+                  if (e.clientY >= r.top - 12 && e.clientY <= r.bottom + 12) {
+                    const centerX = r.left + r.width / 2;
+                    const hDist = Math.abs(e.clientX - centerX);
+                    if (hDist < bestHorizDist) {
+                      bestHorizDist = hDist;
+                      bestEl = cEl;
+                      bestRect = r;
+                    }
+                  }
+                }
+
+                if (!bestEl || !bestRect) {
+                  const firstEl = candidateCards[0];
+                  const lastEl = candidateCards[candidateCards.length - 1];
+                  const firstRect = firstEl.getBoundingClientRect();
+                  if (e.clientY < firstRect.top) {
+                    bestEl = firstEl;
+                    bestRect = firstRect;
+                  } else {
+                    bestEl = lastEl;
+                    bestRect = lastEl.getBoundingClientRect();
+                  }
+                }
+
+                const tid = Number(bestEl.getAttribute("data-slide-id"));
+                if (!Number.isNaN(tid) && bestRect) {
+                  resolvedTargetId = tid;
+                  resolvedDropPos =
+                    e.clientX < bestRect.left + bestRect.width / 2
+                      ? "before"
+                      : "after";
+                }
+              }
+            }
+          }
+
+          if (
+            resolvedTargetId !== null &&
+            !movingSlideIds.includes(resolvedTargetId)
+          ) {
+            dragOverSlideIdRef.current = resolvedTargetId;
+            dragOverSlidePosRef.current = resolvedDropPos;
+            setDragOverSlideId(resolvedTargetId);
+            setDragOverSlidePos(resolvedDropPos);
           } else {
             dragOverSlideIdRef.current = null;
             setDragOverSlideId(null);
+            setDragOverSlidePos(null);
           }
         }
       }
@@ -12084,67 +12359,17 @@ function MainOperatorConsole({
       }
     };
 
-    const handleGlobalMouseUp = () => {
-      if (editorWinDragRef.current) {
-        editorWinDragRef.current = null;
-      }
-      if (mediaBinResizeRef.current) {
-        mediaBinResizeRef.current = null;
-        setIsResizingMediaBin(false);
-      }
-      // Execute Slide Reorder ONLY once on mouse release (prevents 2D grid scrambling!)
-      if (
-        pointerDownSlideRef.current &&
-        pointerDownSlideRef.current.didDrag &&
-        dragOverSlideIdRef.current !== null &&
-        dragOverSlideIdRef.current !== pointerDownSlideRef.current.id
-      ) {
-        reorderSlidesRef.current(
-          pointerDownSlideRef.current.id,
-          dragOverSlideIdRef.current
-        );
-      }
-
-      // Execute Deck Reorder ONLY once on mouse release
-      if (
-        pointerDownDeckRef.current &&
-        pointerDownDeckRef.current.didDrag &&
-        dragOverDeckIdRef.current !== null &&
-        dragOverDeckPosRef.current !== null &&
-        dragOverDeckIdRef.current !== pointerDownDeckRef.current.id
-      ) {
-        reorderDecksRef.current(
-          pointerDownDeckRef.current.id,
-          dragOverDeckIdRef.current,
-          dragOverDeckPosRef.current
-        );
-      }
-
-      if (pointerDownSlideRef.current) {
-        window.setTimeout(() => {
-          pointerDownSlideRef.current = null;
-        }, 40);
-      }
-      if (pointerDownDeckRef.current) {
-        window.setTimeout(() => {
-          pointerDownDeckRef.current = null;
-        }, 40);
-      }
-      dragOverSlideIdRef.current = null;
-      dragOverDeckIdRef.current = null;
-      dragOverDeckPosRef.current = null;
-      setDraggingSlideId(null);
-      setDragOverSlideId(null);
-      setDraggingDeckId(null);
-      setDragOverDeckId(null);
-      setDragOverDeckPos(null);
-    };
-
     window.addEventListener("mousemove", handleGlobalMouseMove);
     window.addEventListener("mouseup", handleGlobalMouseUp);
+    window.addEventListener("pointerup", handleGlobalMouseUp);
+    window.addEventListener("pointercancel", resetActiveDragStates);
+    window.addEventListener("blur", resetActiveDragStates);
     return () => {
       window.removeEventListener("mousemove", handleGlobalMouseMove);
       window.removeEventListener("mouseup", handleGlobalMouseUp);
+      window.removeEventListener("pointerup", handleGlobalMouseUp);
+      window.removeEventListener("pointercancel", resetActiveDragStates);
+      window.removeEventListener("blur", resetActiveDragStates);
     };
   }, []);
 
@@ -12466,7 +12691,10 @@ function MainOperatorConsole({
   };
 
   const handleSelectSlide = (slide: SlideItem, parentDeck?: SlideDeck) => {
-    if (pointerDownSlideRef.current?.didDrag) {
+    if (
+      pointerDownSlideRef.current?.didDrag ||
+      Date.now() - lastSlideDragEndMsRef.current < 80
+    ) {
       return;
     }
     activateSlideWithMediaCue(slide, parentDeck);
@@ -12832,7 +13060,12 @@ function MainOperatorConsole({
   // SLIDE DECK / SECTION MANAGEMENT & PROPRESENTER BACKGROUND CUE ASSIGNMENT
   // ============================================================================
   const handleSelectDeck = (deck: SlideDeck, focusSingle?: boolean) => {
-    if (pointerDownDeckRef.current?.didDrag) return;
+    if (
+      pointerDownDeckRef.current?.didDrag ||
+      Date.now() - lastDeckDragEndMsRef.current < 80
+    ) {
+      return;
+    }
     setActiveMainTab("worship");
     setActiveDeckId(deck.id);
     if (focusSingle !== undefined) {
@@ -13741,71 +13974,80 @@ function MainOperatorConsole({
     );
   };
 
-  // Supports both Intra-Section and Cross-Section Slide Reordering
-  const reorderSlidesByIds = (sourceSlideId: number, targetSlideId: number) => {
+  // Supports both Intra-Section and Cross-Section Slide Reordering (Single or Multi-Selected Slides + Before/After Precision)
+  const reorderSlidesByIds = (
+    sourceSlideId: number,
+    targetSlideId: number,
+    dropPos: "before" | "after" = "before"
+  ) => {
     if (sourceSlideId === targetSlideId) return;
-    setDecks((prevDecks) => {
-      let srcDeckIdx = -1;
-      let srcSlideIdx = -1;
-      let dstDeckIdx = -1;
-      let dstSlideIdx = -1;
+    const currentDecks = decksRef.current;
+    const isMultiMove =
+      selectedSlideIdsRef.current.length > 1 &&
+      selectedSlideIdsRef.current.includes(sourceSlideId);
+    const movingIdsSet = new Set<number>(
+      isMultiMove ? selectedSlideIdsRef.current : [sourceSlideId]
+    );
+    if (movingIdsSet.has(targetSlideId)) return;
 
-      prevDecks.forEach((d, dIdx) => {
-        const sIdx = d.slides.findIndex((s) => s.id === sourceSlideId);
-        if (sIdx >= 0) {
-          srcDeckIdx = dIdx;
-          srcSlideIdx = sIdx;
+    const dstDeckExists = currentDecks.some((d) =>
+      d.slides.some((s) => s.id === targetSlideId)
+    );
+    if (!dstDeckExists) return;
+
+    const extractedSlides: SlideItem[] = [];
+    const strippedDecks = currentDecks.map((d) => {
+      const hasTarget = d.slides.some((s) => s.id === targetSlideId);
+      const matchingInDeck = d.slides.filter((s) => movingIdsSet.has(s.id));
+      if (matchingInDeck.length === 0) return d;
+
+      let remaining = d.slides.filter((s) => !movingIdsSet.has(s.id));
+      if (!hasTarget && remaining.length === 0 && d.slides.length > 0) {
+        // Preserve at least 1 slide when moving cross-deck out of a 1-slide deck
+        const keptFirst = d.slides[0];
+        remaining = [keptFirst];
+        for (const m of matchingInDeck) {
+          if (m.id !== keptFirst.id) extractedSlides.push(m);
         }
-        const tIdx = d.slides.findIndex((s) => s.id === targetSlideId);
-        if (tIdx >= 0) {
-          dstDeckIdx = dIdx;
-          dstSlideIdx = tIdx;
-        }
-      });
-
-      if (srcDeckIdx < 0 || dstDeckIdx < 0) return prevDecks;
-
-      if (srcDeckIdx === dstDeckIdx) {
-        const deck = prevDecks[srcDeckIdx];
-        const nextSlides = [...deck.slides];
-        const [moved] = nextSlides.splice(srcSlideIdx, 1);
-        nextSlides.splice(dstSlideIdx, 0, moved);
-        return prevDecks.map((d, idx) =>
-          idx === srcDeckIdx ? { ...d, slides: nextSlides } : d
-        );
       } else {
-        // Cross-section move (e.g. from 찬양 to 말씀) if source section has >1 slide
-        if (prevDecks[srcDeckIdx].slides.length <= 1) return prevDecks;
-        const srcSlides = [...prevDecks[srcDeckIdx].slides];
-        const [moved] = srcSlides.splice(srcSlideIdx, 1);
-        const dstSlides = [...prevDecks[dstDeckIdx].slides];
-        dstSlides.splice(dstSlideIdx, 0, moved);
-        return prevDecks.map((d, idx) => {
-          if (idx === srcDeckIdx) return { ...d, slides: srcSlides };
-          if (idx === dstDeckIdx) return { ...d, slides: dstSlides };
-          return d;
-        });
+        extractedSlides.push(...matchingInDeck);
       }
+      return { ...d, slides: remaining };
     });
+
+    if (extractedSlides.length === 0) return;
+
+    const nextDecks = strippedDecks.map((d) => {
+      const tIdx = d.slides.findIndex((s) => s.id === targetSlideId);
+      if (tIdx < 0) return d;
+      const insertAt = dropPos === "after" ? tIdx + 1 : tIdx;
+      const nextSlides = [...d.slides];
+      nextSlides.splice(insertAt, 0, ...extractedSlides);
+      return { ...d, slides: nextSlides };
+    });
+
+    decksRef.current = nextDecks;
+    setDecks(nextDecks);
+    flushPendingDecksPersist(true);
   };
   reorderSlidesRef.current = reorderSlidesByIds;
 
-  // Precision Pointer Drag & Drop (Drop-on-Release prevents 2D grid scrambling!)
+  // Precision Pointer Drag & Drop (Drop-on-Release prevents 2D grid scrambling & blocks native browser text/image drag!)
   const handleSlidePointerDown = (
     slideId: number,
     isEditing: boolean,
     e: React.MouseEvent
   ) => {
     if (isEditing || e.button !== 0) return;
-    const targetTag = (e.target as HTMLElement)?.tagName?.toUpperCase() || "";
+    const targetEl = e.target as HTMLElement | null;
     if (
-      targetTag === "BUTTON" ||
-      targetTag === "INPUT" ||
-      targetTag === "TEXTAREA" ||
-      targetTag === "SELECT"
+      targetEl?.closest(
+        "button, input, textarea, select, a, label, .slide-edit-box, .slide-card-actions"
+      )
     ) {
       return;
     }
+    e.preventDefault();
     setDragCursorPos({ x: e.clientX, y: e.clientY });
     pointerDownSlideRef.current = {
       id: slideId,
@@ -13991,6 +14233,96 @@ function MainOperatorConsole({
     }
   }, [praiseCategoryTab, praiseSearchQuery, praiseHymnRange]);
 
+  // Automatic Debounced Online Lyrics Fallback while typing in Praise Studio (English/Hillsong/Rare CCM)
+  useEffect(() => {
+    if (!isPraiseModalOpen) return;
+    if (praiseCategoryTab === "HYMN") return;
+    const q = praiseSearchQuery.trim();
+    if (q.length < 2) return;
+    if (/^(?:새?찬송가?\s*|통일(?:찬송가?)?\s*)?\d{1,3}\s*장?$/.test(q)) {
+      return;
+    }
+
+    const localMatches = searchOfflinePraiseCatalog(
+      praiseCatalogDb,
+      q,
+      praiseCategoryTab,
+      praiseHymnRange[0],
+      praiseHymnRange[1],
+      praiseOverridesRef.current
+    );
+
+    if (localMatches.length >= 5) {
+      return;
+    }
+
+    const reqSeq = ++praiseAutoSearchSeqRef.current;
+    const timerId = window.setTimeout(async () => {
+      if (praiseAutoSearchSeqRef.current !== reqSeq) return;
+      setIsPraiseSearching(true);
+      try {
+        const onlineList = await invoke<PraiseLyricsSearchItem[]>(
+          "search_praise_lyrics_online",
+          { query: q }
+        );
+        if (praiseAutoSearchSeqRef.current !== reqSeq) return;
+        if (Array.isArray(onlineList) && onlineList.length > 0) {
+          const overridesMap = new Map<string, PraiseSongOverrideEntry>();
+          for (const ov of praiseOverridesRef.current) {
+            if (ov && ov.track_id) overridesMap.set(ov.track_id, ov);
+          }
+          const latestLocal = searchOfflinePraiseCatalog(
+            praiseCatalogDb,
+            q,
+            praiseCategoryTab,
+            praiseHymnRange[0],
+            praiseHymnRange[1],
+            praiseOverridesRef.current
+          );
+          const filteredOnline = onlineList
+            .map((item) => applyPraiseOverrideToItem(item, overridesMap))
+            .filter(
+              (item) =>
+                !latestLocal.some(
+                  (m) =>
+                    m.track_id === item.track_id ||
+                    (normalizePraiseSearchText(m.title) ===
+                      normalizePraiseSearchText(item.title) &&
+                      normalizePraiseSearchText(m.artist) ===
+                        normalizePraiseSearchText(item.artist))
+                )
+            );
+          setPraiseOnlineExtraResults(filteredOnline);
+          if (
+            latestLocal.length === 0 &&
+            filteredOnline.length > 0 &&
+            userManuallyPickedLocalRef.current !== q &&
+            !isCreatingCustomPraise
+          ) {
+            void handleSelectPraiseTrack(filteredOnline[0]);
+          }
+        }
+      } catch {
+        // Silent background fallback
+      } finally {
+        if (praiseAutoSearchSeqRef.current === reqSeq) {
+          setIsPraiseSearching(false);
+        }
+      }
+    }, 420);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [
+    isPraiseModalOpen,
+    praiseSearchQuery,
+    praiseCategoryTab,
+    praiseCatalogDb,
+    praiseHymnRange,
+    isCreatingCustomPraise,
+  ]);
+
   const openPraiseStudioModal = (initialQuery?: string) => {
     setIsPraiseModalOpen(true);
     ensurePraiseCatalogLoaded().catch(() => {});
@@ -14001,6 +14333,7 @@ function MainOperatorConsole({
   };
 
   const handleSearchPraiseLyrics = async (overrideQuery?: string) => {
+    praiseAutoSearchSeqRef.current += 1;
     const q = (
       overrideQuery !== undefined ? overrideQuery : praiseSearchQuery
     ).trim();
@@ -14165,7 +14498,9 @@ function MainOperatorConsole({
       praiseSelectedTrack?.artist ||
       "우리교회 찬양";
     const resolvedAlbum = targetTrackId.startsWith("custom-praise-")
-      ? "우리교회 등록 찬양"
+      ? praiseCategoryTab === "ENG"
+        ? "English Worship · 우리교회 등록 찬양"
+        : "우리교회 등록 찬양"
       : praiseSelectedTrack?.album || "내장 찬양 가사 라이브러리";
     const resolvedCategory =
       targetTrackId.startsWith("hymn-") ||
@@ -16408,8 +16743,8 @@ function MainOperatorConsole({
                   </span>
                   <input
                     type="range"
-                    min={30}
-                    max={90}
+                    min={20}
+                    max={96}
                     value={edEffectiveStyle.fontSize}
                     onChange={(e) => {
                       handleSlideStylePatch(
@@ -19767,7 +20102,7 @@ function MainOperatorConsole({
     ];
 
     const totalHymnCount = praiseCatalogDb?.hymnCount || 645;
-    const totalCcmCount = praiseCatalogDb?.ccmCount || 4318;
+    const totalCcmCount = praiseCatalogDb?.ccmCount || 4463;
     const totalPraiseCount =
       praiseCatalogDb?.totalCount || totalHymnCount + totalCcmCount;
 
@@ -19804,6 +20139,47 @@ function MainOperatorConsole({
       "아이자야씩스티원",
       "위러브",
     ];
+
+    const QUICK_ENG_PRAISE_KEYWORDS = [
+      "Hillsong",
+      "Kirk Franklin",
+      "Wanna Be Happy",
+      "Way Maker",
+      "Oceans",
+      "Goodness of God",
+      "What A Beautiful Name",
+      "10,000 Reasons",
+      "Cornerstone",
+      "Shout to the Lord",
+      "Here I Am to Worship",
+      "Build My Life",
+      "Living Hope",
+      "Amazing Grace",
+    ];
+
+    const QUICK_ALL_PRAISE_KEYWORDS = [
+      "은혜",
+      "꽃들도",
+      "성령이 오셨네",
+      "선한 능력으로",
+      "마커스워십",
+      "어노인팅",
+      "제이어스",
+      "Hillsong",
+      "Kirk Franklin",
+      "Wanna Be Happy",
+      "Way Maker",
+      "Oceans",
+      "Goodness of God",
+      "What A Beautiful Name",
+    ];
+
+    const activeQuickPraiseKeywords =
+      praiseCategoryTab === "ENG"
+        ? QUICK_ENG_PRAISE_KEYWORDS
+        : praiseCategoryTab === "CCM"
+          ? QUICK_PRAISE_KEYWORDS
+          : QUICK_ALL_PRAISE_KEYWORDS;
 
     const HYMN_RANGE_OPTIONS: { label: string; range: [number, number] }[] = [
       { label: "전체 (1~645장)", range: [1, 645] },
@@ -19922,7 +20298,7 @@ function MainOperatorConsole({
                     className="mono-tag"
                     style={{ color: "var(--text-main)", fontWeight: 600 }}
                   >
-                    찬송가 장수 · CCM 곡명 · 가사 검색
+                    찬송가 · 한국어 CCM · 영어 Hillsong 검색
                   </span>
                   <div className="segmented-pill-group">
                     <button
@@ -19933,7 +20309,7 @@ function MainOperatorConsole({
                       style={{ padding: "0 8px", fontSize: "10px" }}
                       onClick={() => setPraiseCategoryTab("ALL")}
                     >
-                      전체 ({totalPraiseCount.toLocaleString()}곡)
+                      전체 ({totalPraiseCount.toLocaleString()})
                     </button>
                     <button
                       type="button"
@@ -19943,7 +20319,7 @@ function MainOperatorConsole({
                       style={{ padding: "0 8px", fontSize: "10px" }}
                       onClick={() => setPraiseCategoryTab("HYMN")}
                     >
-                      새찬송가 1~645장 ({totalHymnCount}곡)
+                      새찬송가 645장
                     </button>
                     <button
                       type="button"
@@ -19953,7 +20329,17 @@ function MainOperatorConsole({
                       style={{ padding: "0 8px", fontSize: "10px" }}
                       onClick={() => setPraiseCategoryTab("CCM")}
                     >
-                      CCM·워십 ({totalCcmCount.toLocaleString()}곡)
+                      한국어 CCM
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${
+                        praiseCategoryTab === "ENG" ? "is-active" : ""
+                      }`}
+                      style={{ padding: "0 8px", fontSize: "10px" }}
+                      onClick={() => setPraiseCategoryTab("ENG")}
+                    >
+                      영어 · Hillsong
                     </button>
                   </div>
                 </div>
@@ -19972,6 +20358,7 @@ function MainOperatorConsole({
                     style={{ height: "28px", padding: "0 9px", fontSize: "12px" }}
                     value={praiseSearchQuery}
                     onChange={(e) => {
+                      userManuallyPickedLocalRef.current = "";
                       setPraiseSearchQuery(e.target.value);
                       if (praiseOnlineExtraResults.length > 0) {
                         setPraiseOnlineExtraResults([]);
@@ -19986,7 +20373,9 @@ function MainOperatorConsole({
                     placeholder={
                       praiseCategoryTab === "HYMN"
                         ? "찬송가 장수(예: 1, 79장, 305, 통일 40) 또는 제목/가사 입력..."
-                        : "찬송가 장수(예: 305장), CCM 제목, 워십팀, 또는 가사 입력..."
+                        : praiseCategoryTab === "ENG"
+                          ? "영어 찬양 · Hillsong · Gospel 곡명/아티스트(예: Kirk Franklin, Wanna Be Happy, Way Maker)..."
+                          : "찬송가 장수(305장), 한국어 CCM, 영어 · Hillsong(예: Wanna Be Happy) 또는 가사 입력..."
                     }
                     autoFocus
                   />
@@ -20059,7 +20448,7 @@ function MainOperatorConsole({
                       marginTop: "2px",
                     }}
                   >
-                    {QUICK_PRAISE_KEYWORDS.map((kw) => (
+                    {activeQuickPraiseKeywords.map((kw) => (
                       <button
                         key={kw}
                         type="button"
@@ -20173,7 +20562,11 @@ function MainOperatorConsole({
                               flexShrink: 0,
                               overflow: "hidden",
                             }}
-                            onClick={() => handleSelectPraiseTrack(item)}
+                            onClick={() => {
+                              userManuallyPickedLocalRef.current =
+                                praiseSearchQuery.trim();
+                              void handleSelectPraiseTrack(item);
+                            }}
                           >
                             <span className="bible-verse-num-badge">
                               #{idx + 1}
@@ -22772,7 +23165,13 @@ function MainOperatorConsole({
             }}
           >
             <span className="live-dot-badge">
-              [{activeDraggingSlide.section_tag}] 이동 중
+              [{activeDraggingSlide.section_tag}]
+              {draggingSlideId !== null &&
+              selectedSlideIds.length > 1 &&
+              selectedSlideIds.includes(draggingSlideId)
+                ? ` (+외 ${selectedSlideIds.length - 1}장)`
+                : ""}{" "}
+              이동 중
             </span>
             <span
               className="mono-tag"
@@ -22781,8 +23180,8 @@ function MainOperatorConsole({
               {activeDragOverIndex >= 0 && activeDragOverMatch
                 ? `[${activeDragOverMatch.deck.category}] #${
                     activeDragOverIndex + 1
-                  } 위치로`
-                : "원하는 카드 위에서 놓으세요"}
+                  } ${dragOverSlidePos === "after" ? "뒤" : "앞"}으로`
+                : "원하는 위치에서 마우스를 놓으세요"}
             </span>
           </div>
           <div
@@ -23397,6 +23796,7 @@ function MainOperatorConsole({
                   } ${isDeckDropBefore ? "is-deck-drop-before" : ""} ${
                     isDeckDropAfter ? "is-deck-drop-after" : ""
                   }`}
+                  onDragStart={(e) => e.preventDefault()}
                   onMouseDown={(e) => {
                     if (
                       e.button !== 0 ||
@@ -23407,6 +23807,7 @@ function MainOperatorConsole({
                     ) {
                       return;
                     }
+                    e.preventDefault();
                     setDragCursorPos({ x: e.clientX, y: e.clientY });
                     pointerDownDeckRef.current = {
                       id: dItem.id,
@@ -23416,7 +23817,10 @@ function MainOperatorConsole({
                     };
                   }}
                   onClick={(e) => {
-                    if (pointerDownDeckRef.current?.didDrag) {
+                    if (
+                      pointerDownDeckRef.current?.didDrag ||
+                      Date.now() - lastDeckDragEndMsRef.current < 80
+                    ) {
                       e.preventDefault();
                       return;
                     }
@@ -24080,6 +24484,40 @@ function MainOperatorConsole({
                     </div>
 
                     <div className="broadcast-banner-style-strip">
+                      <button
+                        type="button"
+                        className={`broadcast-style-chip broadcast-scope-cycle-btn ${
+                          toolbarStyleScope !== "global"
+                            ? "is-scoped-override"
+                            : ""
+                        }`}
+                        onClick={() =>
+                          setToolbarStyleScope((prev) =>
+                            prev === "global"
+                              ? "deck"
+                              : prev === "deck"
+                                ? "slide"
+                                : "global"
+                          )
+                        }
+                        title={`스타일 적용 범위: [${
+                          toolbarStyleScope === "global"
+                            ? "전체 기본 (예배 전체 일괄 적용)"
+                            : toolbarStyleScope === "deck"
+                              ? "순서 적용 (현재 예배 순서만)"
+                              : "슬라이드별 (선택한 슬라이드만)"
+                        }] — 클릭하여 전환`}
+                      >
+                        <span className="broadcast-scope-dot" />
+                        <span>
+                          {toolbarStyleScope === "global"
+                            ? "전체"
+                            : toolbarStyleScope === "deck"
+                              ? "순서"
+                              : "슬라이드"}
+                        </span>
+                      </button>
+
                       <div
                         className="broadcast-style-chip"
                         title="송출 자막 글꼴 빠른 선택 (내 PC 폰트 추가는 우측 스타일 상세에서 가능)"
@@ -24113,7 +24551,7 @@ function MainOperatorConsole({
 
                       <div
                         className="broadcast-style-chip"
-                        title="자막 글자 크기 빠른 조절 (30 ~ 90)"
+                        title="자막 글자 크기 빠른 조절 (20 ~ 96 · 메인 슬라이드 카드 및 송출 화면 실시간 연동)"
                       >
                         <div className="broadcast-size-stepper">
                           <button
@@ -24122,7 +24560,7 @@ function MainOperatorConsole({
                             onClick={() =>
                               handleToolbarStylePatch({
                                 fontSize: Math.max(
-                                  30,
+                                  20,
                                   toolbarEffectiveStyle.fontSize - 2
                                 ),
                               })
@@ -24147,7 +24585,7 @@ function MainOperatorConsole({
                             onClick={() =>
                               handleToolbarStylePatch({
                                 fontSize: Math.min(
-                                  90,
+                                  96,
                                   toolbarEffectiveStyle.fontSize + 2
                                 ),
                               })
@@ -24265,8 +24703,8 @@ function MainOperatorConsole({
                     </span>
                     <input
                       type="range"
-                      min={30}
-                      max={90}
+                      min={20}
+                      max={96}
                       value={toolbarEffectiveStyle.fontSize}
                       onChange={(e) =>
                         handleToolbarStylePatch({
@@ -24886,7 +25324,7 @@ function MainOperatorConsole({
               )}
 
               {/* High-Legibility Color-Coded Slide Cards Area */}
-              <div className="pro-unified-scroll">
+              <div className="pro-unified-scroll" ref={proUnifiedScrollRef}>
                 {(() => {
                   const hasActiveSearch = searchQuery.trim().length > 0;
                   const stageDeckGroups =
@@ -24903,6 +25341,9 @@ function MainOperatorConsole({
                     activeDeckOrderIdx + 1 < decks.length
                       ? decks[activeDeckOrderIdx + 1]
                       : null;
+                  const activeGlobalBgItem = activeMediaId
+                    ? mediaBin.find((m) => m.id === activeMediaId) || null
+                    : null;
 
                   return (
                     <>
@@ -25130,13 +25571,24 @@ function MainOperatorConsole({
                                 const slideCustomBg = slide.backgroundMediaId
                                   ? mediaBin.find(
                                       (m) => m.id === slide.backgroundMediaId
-                                    )
+                                    ) || null
                                   : null;
                                 const effectiveSlideBg =
-                                  slideCustomBg || sectionBgItem;
+                                  slideCustomBg ||
+                                  sectionBgItem ||
+                                  activeGlobalBgItem ||
+                                  mediaBin[0] ||
+                                  null;
                                 const slideEff = resolveSlideEffectiveStyle(
                                   slide,
                                   deckGroup
+                                );
+                                const cardPreviewFontPx = Math.max(
+                                  8.5,
+                                  Math.min(
+                                    24,
+                                    Number((slideEff.fontSize * 0.25).toFixed(2))
+                                  )
                                 );
                                 const hasPerSlideCustomStyle = Boolean(
                                   slide.fontFamily ||
@@ -25144,11 +25596,29 @@ function MainOperatorConsole({
                                     slide.textColor ||
                                     slide.subtitlePlateId !== undefined
                                 );
+                                const isDropBefore =
+                                  isDragOver && dragOverSlidePos !== "after";
+                                const isDropAfter =
+                                  isDragOver && dragOverSlidePos === "after";
+                                const slideBgKindLabel = isVideoCueCard
+                                  ? "전면 유성"
+                                  : slideCustomBg
+                                    ? "개별 배경"
+                                    : effectiveSlideBg?.mediaKind === "video"
+                                      ? "영상"
+                                      : effectiveSlideBg?.presetTheme
+                                        ? "모션"
+                                        : "이미지";
+                                const slideFooterRightLabel =
+                                  hasPerSlideCustomStyle
+                                    ? `${slideBgKindLabel} · 개별 스타일`
+                                    : slideBgKindLabel;
 
                                 return (
                                   <div
                                     key={slide.id}
                                     data-slide-id={slide.id}
+                                    onDragStart={(e) => e.preventDefault()}
                                     onMouseDown={(e) => {
                                       if (
                                         e.shiftKey ||
@@ -25191,10 +25661,17 @@ function MainOperatorConsole({
                                         : ""
                                     } ${isDragging ? "is-dragging" : ""} ${
                                       isDragOver ? "is-drag-over" : ""
+                                    } ${isDropBefore ? "is-drop-before" : ""} ${
+                                      isDropAfter ? "is-drop-after" : ""
                                     }`}
                                     title="클릭: 즉시 송출 · 더블클릭: 슬라이드 편집 창 · Shift/Ctrl+클릭: 다중 선택 · 우클릭: 메뉴 · 드래그: 위치 이동"
                                     onClick={(e) => {
-                                      if (pointerDownSlideRef.current?.didDrag)
+                                      if (
+                                        pointerDownSlideRef.current?.didDrag ||
+                                        Date.now() -
+                                          lastSlideDragEndMsRef.current <
+                                          80
+                                      )
                                         return;
                                       if (e.shiftKey) {
                                         e.preventDefault();
@@ -25261,25 +25738,31 @@ function MainOperatorConsole({
                                     }}
                                   >
                                     {isDragOver && (
-                                      <div className="drop-target-banner">
-                                        <span className="drop-target-banner-title">
-                                          여기에 놓으면 [{deckGroup.category}] #
-                                          {index + 1}번 위치로 이동
-                                        </span>
+                                      <div
+                                        className={`slide-drop-edge-pill ${
+                                          isDropAfter ? "is-after" : "is-before"
+                                        }`}
+                                      >
+                                        #{index + 1}{" "}
+                                        {isDropAfter ? "뒤로 이동" : "앞으로 이동"}
                                       </div>
                                     )}
 
-                                    {/* Video Cue Cards keep Cinema Thumbnail Preview; Lyric Cards stay Solid High-Contrast Studio Gradient */}
-                                    {isVideoCueCard && (
+                                    {/* Subtle Dark-Studio Background Media Underlay on Every Slide Card */}
+                                    {!isEditing && (
                                       <div
                                         className={`slide-bg-cue-strip ${
+                                          isVideoCueCard
+                                            ? "is-video-cue-underlay"
+                                            : "is-lyric-underlay"
+                                        } ${
                                           slideCustomBg ? "is-custom-cue" : ""
                                         }`}
                                       >
                                         <VisualMediaCueThumb
                                           media={effectiveSlideBg}
-                                          width={320}
-                                          height={180}
+                                          width={240}
+                                          height={135}
                                           className="slide-bg-visual-thumb"
                                         />
                                       </div>
@@ -25439,9 +25922,24 @@ function MainOperatorConsole({
                                       <div
                                         className="slide-lyric-preview"
                                         style={{
-                                          fontFamily: slideEff.fontFamily,
+                                          fontSize: `${cardPreviewFontPx}px`,
+                                          fontFamily: formatCssFontFamilyStack(
+                                            slideEff.fontFamily
+                                          ),
+                                          color:
+                                            uiTheme === "light" &&
+                                            slideEff.textColor?.toUpperCase() ===
+                                              "#FFFFFF"
+                                              ? undefined
+                                              : slideEff.textColor || undefined,
                                           textAlign:
                                             slideEff.textAlign || "center",
+                                          justifyContent:
+                                            slideEff.textAlign === "left"
+                                              ? "flex-start"
+                                              : slideEff.textAlign === "right"
+                                                ? "flex-end"
+                                                : "center",
                                         }}
                                       >
                                         {slide.lyric_text.trim() ? (
@@ -25460,45 +25958,48 @@ function MainOperatorConsole({
                                       </div>
                                     )}
 
-                                    {/* Clean Unobtrusive Card Footer ONLY when Per-Slide Overrides or Video Metadata Exist */}
-                                    {(isVideoCueCard ||
-                                      Boolean(slideCustomBg) ||
-                                      hasPerSlideCustomStyle) && (
-                                      <div className="slide-card-footer">
-                                        {isVideoCueCard && effectiveSlideBg ? (
-                                          <span className="slide-bg-name-badge is-foreground-cue">
-                                            전면 유성 ·{" "}
+                                    {/* Always-Visible 24px Bottom Background Media Footer Bar on Every Slide Card */}
+                                    {!isEditing && (
+                                      <div
+                                        className="slide-card-footer"
+                                        title={`적용된 배경 미디어: ${
+                                          effectiveSlideBg?.name || "기본 배경"
+                                        }${
+                                          slideCustomBg
+                                            ? " (이 슬라이드 개별 배경)"
+                                            : sectionBgItem
+                                              ? " (순서 배경)"
+                                              : " (기본 송출 배경)"
+                                        }`}
+                                      >
+                                        <div className="slide-footer-bg-left">
+                                          <VisualMediaCueThumb
+                                            media={effectiveSlideBg}
+                                            width={24}
+                                            height={14}
+                                            className="slide-footer-bg-thumb"
+                                          />
+                                          <span className="slide-footer-bg-name">
                                             {stripMediaFileExt(
-                                              effectiveSlideBg.name
+                                              effectiveSlideBg?.name ||
+                                                "기본 배경"
                                             )}
+                                            {effectiveSlideBg?.durationLabel
+                                              ? ` · ${effectiveSlideBg.durationLabel}`
+                                              : ""}
                                           </span>
-                                        ) : (
-                                          <div
-                                            style={{
-                                              display: "flex",
-                                              alignItems: "center",
-                                              gap: "4px",
-                                              minWidth: 0,
-                                            }}
-                                          >
-                                            {slideCustomBg && (
-                                              <span
-                                                className="slide-bg-name-badge is-custom"
-                                                title={`개별 배경: ${slideCustomBg.name}`}
-                                              >
-                                                개별 배경 ·{" "}
-                                                {stripMediaFileExt(
-                                                  slideCustomBg.name
-                                                )}
-                                              </span>
-                                            )}
-                                            {hasPerSlideCustomStyle && (
-                                              <span className="slide-bg-name-badge">
-                                                개별 스타일
-                                              </span>
-                                            )}
-                                          </div>
-                                        )}
+                                        </div>
+                                        <span
+                                          className={`slide-footer-bg-tag ${
+                                            isVideoCueCard
+                                              ? "is-foreground-cue"
+                                              : slideCustomBg
+                                                ? "is-custom"
+                                                : ""
+                                          }`}
+                                        >
+                                          {slideFooterRightLabel}
+                                        </span>
                                       </div>
                                     )}
                                   </div>
