@@ -1,14 +1,14 @@
 {
-    "version":  "0.2.4",
-    "tag":  "v0.2.4",
+    "version":  "0.2.5",
+    "tag":  "v0.2.5",
     "github_repo":  "dohyunlim/radiant-presenter",
-    "title":  "Radiant Presenter v0.2.4",
-    "notes":  "고가독성 타이포그래피(본문·버튼 13px+, 슬라이드 가사 16~18px Bold, #F4F4F5/#A1A1AA 고대비), 1단 핵심 툴바 및 스타일 상세 팝오버 압축, 슬라이드·미디어 Hover 노출 다이어트, 좌측 상단 구간 라벨 배지 및 LIVE 송출 중 위계 개편",
-    "published_at":  "2026-12-13T13:57:19Z",
-    "setup_file":  "Radiant Presenter_0.2.4_x64-setup.exe",
-    "setup_size_bytes":  5818017,
-    "setup_zip_file":  "Radiant Presenter_0.2.4_x64-setup.zip",
-    "setup_zip_size_bytes":  5802099,
+    "title":  "Radiant Presenter v0.2.5",
+    "notes":  "상단 헤더·중앙 툴바·찬양 제목·활성 카드 헤더·하단 미디어 탭 5곳 텍스트 잘림(Overflow) 해결, 슬라이드 한글 가사 균형 줄바꿈(text-wrap: balance · clamp 13~15px · px-3) 최적화, 슬라이드 배경 프리뷰 및 적용 배경영상 하단 바 상시 표시 복원",
+    "published_at":  "2026-12-13T15:35:58Z",
+    "setup_file":  "Radiant Presenter_0.2.5_x64-setup.exe",
+    "setup_size_bytes":  5819876,
+    "setup_zip_file":  "Radiant Presenter_0.2.5_x64-setup.zip",
+    "setup_zip_size_bytes":  5803962,
     "portable_file":  "Radiant Presenter.exe",
-    "portable_size_bytes":  20229120
+    "portable_size_bytes":  20229632
 }

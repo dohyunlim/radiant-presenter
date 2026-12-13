@@ -3421,29 +3421,44 @@ function formatSlideSectionBadgeLabel(
 ): string {
   const trimmed = (sectionTag || "").trim();
   if (!trimmed) return `#${fallbackIndex + 1}`;
-  if (trimmed.includes("/")) return trimmed;
+  if (trimmed.includes("/")) {
+    const leftPart = trimmed.split("/")[0].trim();
+    if (leftPart) return leftPart;
+  }
 
   const verseMatch = trimmed.match(/^VERSE(?:\s*(\d+))?$/i);
   if (verseMatch) {
-    return verseMatch[1]
-      ? `${verseMatch[1]}절 / VERSE ${verseMatch[1]}`
-      : "1절 / VERSE";
+    return verseMatch[1] ? `${verseMatch[1]}절` : "1절";
   }
-  const chorusMatch = trimmed.match(/^CHORUS(?:\s*(\d+))?$/i);
+  const chorusMatch = trimmed.match(/^(?:PRE[-\s]*)?CHORUS(?:\s*(\d+))?$/i);
   if (chorusMatch) {
-    return chorusMatch[1]
-      ? `후렴 ${chorusMatch[1]} / CHORUS ${chorusMatch[1]}`
-      : "후렴 / CHORUS";
+    if (/^PRE/i.test(trimmed)) {
+      return chorusMatch[1] ? `프리코러스 ${chorusMatch[1]}` : "프리코러스";
+    }
+    return chorusMatch[1] ? `후렴 ${chorusMatch[1]}` : "후렴";
   }
   const bridgeMatch = trimmed.match(/^BRIDGE(?:\s*(\d+))?$/i);
   if (bridgeMatch) {
-    return bridgeMatch[1]
-      ? `브릿지 ${bridgeMatch[1]} / BRIDGE ${bridgeMatch[1]}`
-      : "브릿지 / BRIDGE";
+    return bridgeMatch[1] ? `브릿지 ${bridgeMatch[1]}` : "브릿지";
   }
-  if (/^OUTRO$/i.test(trimmed)) return "아웃트로 / OUTRO";
-  if (/^INTRO$/i.test(trimmed)) return "전주 / INTRO";
+  const interludeMatch = trimmed.match(/^INTERLUDE(?:\s*(\d+))?$/i);
+  if (interludeMatch) {
+    return interludeMatch[1] ? `간주 ${interludeMatch[1]}` : "간주";
+  }
+  if (/^OUTRO$/i.test(trimmed) || /^ENDING$/i.test(trimmed)) return "아웃트로";
+  if (/^INTRO$/i.test(trimmed)) return "인트로";
+  if (/^TAG$/i.test(trimmed)) return "태그";
   return trimmed;
+}
+
+function formatCompactCategoryPillLabel(category: string): string {
+  const cat = (category || "").trim();
+  if (cat.includes("찬양")) return "찬양";
+  if (cat.includes("말씀") || cat.includes("성경") || cat.includes("설교")) return "말씀";
+  if (cat.includes("기도") || cat.includes("축도") || cat.includes("봉헌")) return "기도";
+  if (cat.includes("광고") || cat.includes("소식") || cat.includes("환영")) return "광고";
+  if (cat.includes("영상") || cat.includes("동영상")) return "영상";
+  return cat || "순서";
 }
 
 function formatTimecodeMmSs(sec: number): string {
@@ -23282,7 +23297,7 @@ function MainOperatorConsole({
           <div className="broadcast-brand-stack">
             <span className="broadcast-brand-title">RADIANT PRESENTER</span>
             <span className="broadcast-brand-subtitle">
-              통합 예배·영상 송출 콘솔 (v{appUpdateStatus.current_version || "0.2.4"})
+              통합 예배·영상 송출 콘솔 (v{appUpdateStatus.current_version || "0.2.5"})
             </span>
           </div>
         </div>
@@ -23392,7 +23407,7 @@ function MainOperatorConsole({
                 ? updateProgress?.message || "업데이트 진행 중"
                 : updateCheckResult?.has_update
                   ? `새 버전 v${updateCheckResult.latest_version} 원클릭 업데이트 탭 열기`
-                  : `현재 버전 v${appUpdateStatus.current_version || "0.2.4"} · 프로그램 업데이트 탭 열기`
+                  : `현재 버전 v${appUpdateStatus.current_version || "0.2.5"} · 프로그램 업데이트 탭 열기`
             }
           >
             <StudioUpdateTabSvg size={13} />
@@ -24362,26 +24377,42 @@ function MainOperatorConsole({
                 return (
                   <div className="broadcast-core-toolbar">
                     <div className="broadcast-core-toolbar-left">
-                      <div
-                        className="broadcast-core-title-block"
+                      <VisualMediaCueThumb
+                        media={
+                          activeDeckBgItem ||
+                          mediaBin.find((m) => m.id === activeMediaId) ||
+                          mediaBin[0] ||
+                          null
+                        }
+                        width={26}
+                        height={15}
+                        className="toolbar-order-bg-thumb"
+                      />
+                      <span
+                        className="toolbar-order-cat-pill"
+                        onDoubleClick={() => setIsEditingDeckMeta((v) => !v)}
+                        title={`분류: ${activeDeck.category} (더블클릭하여 순서 메타 편집)`}
+                      >
+                        {formatCompactCategoryPillLabel(activeDeck.category)}
+                      </span>
+                      <span
+                        className="broadcast-core-order-title"
                         title={`현재 ${activeDeck.category}: ${activeDeck.title} (더블클릭하여 순서 제목·분류·전용배경·자동넘김 설정)`}
                         onDoubleClick={() => setIsEditingDeckMeta((v) => !v)}
                       >
-                        <span className="broadcast-core-order-title">
-                          현재 {activeDeck.category}: {activeDeck.title}
-                        </span>
-                        <span className="broadcast-core-order-sub">
-                          {isFocusedDeckView && !searchQuery.trim()
-                            ? `${activeDeck.slides.length} 슬라이드`
-                            : `${visibleDeckGroups.length}순서 · ${totalSlidesCount} 슬라이드`}
-                          {autoAdvanceSec > 0
-                            ? ` · 자동 넘김 ${autoAdvanceSec}초`
-                            : ""}
-                        </span>
-                      </div>
+                        {activeDeck.title}
+                      </span>
+                      <span className="broadcast-core-order-sub">
+                        {isFocusedDeckView && !searchQuery.trim()
+                          ? `${activeDeck.slides.length} 슬라이드`
+                          : `${visibleDeckGroups.length}순서 · ${totalSlidesCount} 슬라이드`}
+                        {autoAdvanceSec > 0
+                          ? ` · 자동 ${autoAdvanceSec}초`
+                          : ""}
+                      </span>
 
                       <div
-                        className="segmented-group"
+                        className="segmented-group toolbar-view-seg"
                         title="[집중]: 선택한 현재 순서만 크게 표시 · [연속]: 예배 전체 순서를 연속 스크롤로 표시"
                       >
                         <button
@@ -24418,6 +24449,8 @@ function MainOperatorConsole({
                           style={{
                             height: "30px",
                             padding: "0 10px",
+                            whiteSpace: "nowrap",
+                            flexShrink: 0,
                             color: "#FCA5A5",
                             borderColor: "var(--on-air-red-border)",
                             backgroundColor: "var(--on-air-red-soft)",
@@ -24437,9 +24470,9 @@ function MainOperatorConsole({
                         className="broadcast-style-chip"
                         title="송출 자막 글꼴 및 글자 크기 (20 ~ 96 · 메인 슬라이드 카드 및 송출 화면 실시간 연동)"
                       >
-                        <span>글꼴:</span>
+                        <span>글꼴</span>
                         <select
-                          style={{ maxWidth: "142px" }}
+                          className="toolbar-font-select"
                           value={toolbarEffectiveStyle.fontFamily}
                           onChange={(e) =>
                             handleToolbarStylePatch({
@@ -24511,8 +24544,9 @@ function MainOperatorConsole({
                         className="broadcast-style-chip"
                         title="슬라이드 자막 전환 효과"
                       >
-                        <span>전환:</span>
+                        <span>전환</span>
                         <select
+                          className="toolbar-transition-select"
                           value={toolbarEffectiveStyle.transitionType}
                           onChange={(e) =>
                             handleToolbarStylePatch({
@@ -24823,14 +24857,7 @@ function MainOperatorConsole({
                               className="section-bg-visual-box"
                             />
                             <select
-                              className="compact-select"
-                              style={{
-                                height: "26px",
-                                padding: "0 4px",
-                                width: "100%",
-                                border: "none",
-                                background: "transparent",
-                              }}
+                              className="pro-section-bg-select is-full-flex"
                               value={activeDeck.backgroundMediaId || ""}
                               onChange={(e) =>
                                 handleAssignDeckBackground(
@@ -24846,6 +24873,9 @@ function MainOperatorConsole({
                                 </option>
                               ))}
                             </select>
+                            <span className="pro-bg-select-chevron">
+                              <BroadcastChevronSvg open={false} size={10} />
+                            </span>
                           </div>
                         </div>
 
@@ -25641,15 +25671,7 @@ function MainOperatorConsole({
                                       className="section-bg-visual-box"
                                     />
                                     <select
-                                      className="compact-select"
-                                      style={{
-                                        height: "26px",
-                                        padding: "0 4px",
-                                        maxWidth: "132px",
-                                        border: "none",
-                                        background: "transparent",
-                                        fontWeight: 600,
-                                      }}
+                                      className="pro-section-bg-select"
                                       value={deckGroup.backgroundMediaId || ""}
                                       onChange={(e) =>
                                         handleAssignDeckBackground(
@@ -25665,6 +25687,9 @@ function MainOperatorConsole({
                                         </option>
                                       ))}
                                     </select>
+                                    <span className="pro-bg-select-chevron">
+                                      <BroadcastChevronSvg open={false} size={10} />
+                                    </span>
                                   </div>
 
                                   <button
@@ -25680,7 +25705,7 @@ function MainOperatorConsole({
 
                                   <button
                                     type="button"
-                                    className="mini-slot-btn"
+                                    className="mini-slot-btn pro-sec-blank-btn"
                                     style={{ height: "28px" }}
                                     onClick={() =>
                                       handleInsertBlankSlide(deckGroup.id)
@@ -25745,24 +25770,20 @@ function MainOperatorConsole({
                                   slide,
                                   deckGroup
                                 );
-                                const cardPreviewFontPx = Math.max(
-                                  13,
-                                  Math.min(
-                                    25,
-                                    Number(
-                                      (
-                                        10.6 +
-                                        (slideEff.fontSize - 30) * 0.31
-                                      ).toFixed(1)
-                                    )
-                                  )
+                                const fontScale = Number(
+                                  Math.max(
+                                    0.75,
+                                    Math.min(1.45, slideEff.fontSize / 50)
+                                  ).toFixed(3)
                                 );
-                                const hasPerSlideCustomStyle = Boolean(
-                                  slide.fontFamily ||
-                                    slide.fontSize ||
-                                    slide.textColor ||
-                                    slide.subtitlePlateId !== undefined
-                                );
+                                const cardPreviewFontSizeCss =
+                                  fontScale === 1
+                                    ? "clamp(13px, 1vw, 15px)"
+                                    : `clamp(${(13 * fontScale).toFixed(1)}px, ${(
+                                        1.0 * fontScale
+                                      ).toFixed(2)}vw, ${(
+                                        15 * fontScale
+                                      ).toFixed(1)}px)`;
                                 const isDropBefore =
                                   isDragOver && dragOverSlidePos !== "after";
                                 const isDropAfter =
@@ -25776,10 +25797,7 @@ function MainOperatorConsole({
                                       : effectiveSlideBg?.presetTheme
                                         ? "모션"
                                         : "이미지";
-                                const slideFooterRightLabel =
-                                  hasPerSlideCustomStyle
-                                    ? `${slideBgKindLabel} · 개별 스타일`
-                                    : slideBgKindLabel;
+                                const slideFooterRightLabel = slideBgKindLabel;
 
                                 return (
                                   <div
@@ -25915,9 +25933,15 @@ function MainOperatorConsole({
                                       </div>
                                     )}
 
-                                    {/* Foreground Video Thumbnail Underlay Only on Video Cue Cards (Normal Lyric Cards Stay Pure #1E1E22) */}
-                                    {!isEditing && isVideoCueCard && (
-                                      <div className="slide-bg-cue-strip is-video-cue-underlay">
+                                    {/* Subtle Always-Visible Slide Background Visual Preview Underlay */}
+                                    {!isEditing && (
+                                      <div
+                                        className={`slide-bg-cue-strip ${
+                                          isVideoCueCard
+                                            ? "is-video-cue-underlay"
+                                            : "is-lyric-underlay"
+                                        }`}
+                                      >
                                         <VisualMediaCueThumb
                                           media={effectiveSlideBg}
                                           width={240}
@@ -26087,7 +26111,7 @@ function MainOperatorConsole({
                                       <div
                                         className="slide-lyric-preview"
                                         style={{
-                                          fontSize: `${cardPreviewFontPx}px`,
+                                          fontSize: cardPreviewFontSizeCss,
                                           fontFamily: formatCssFontFamilyStack(
                                             slideEff.fontFamily
                                           ),
@@ -26108,7 +26132,18 @@ function MainOperatorConsole({
                                         }}
                                       >
                                         {slide.lyric_text.trim() ? (
-                                          slide.lyric_text
+                                          <span className="slide-lyric-balanced-text">
+                                            {slide.lyric_text
+                                              .split(/\r?\n/)
+                                              .map((lyricLine, lineIdx) => (
+                                                <span
+                                                  key={lineIdx}
+                                                  className="slide-lyric-line"
+                                                >
+                                                  {lyricLine || "\u00A0"}
+                                                </span>
+                                              ))}
+                                          </span>
                                         ) : (
                                           <span
                                             style={{
@@ -26123,27 +26158,7 @@ function MainOperatorConsole({
                                       </div>
                                     )}
 
-                                    {/* Discrete Resting Media Indicator Icon (Bottom-Right Corner) */}
-                                    {!isEditing &&
-                                      !isVideoCueCard &&
-                                      effectiveSlideBg && (
-                                        <span
-                                          className={`slide-bg-mini-indicator ${
-                                            slideCustomBg ? "is-custom" : ""
-                                          }`}
-                                          title={`적용된 배경: ${
-                                            effectiveSlideBg.name
-                                          }${
-                                            slideCustomBg
-                                              ? " (이 슬라이드 개별 배경)"
-                                              : ""
-                                          }`}
-                                        >
-                                          <StudioFilmSvg size={14} />
-                                        </span>
-                                      )}
-
-                                    {/* Hover-Revealed Bottom Background Media Footer Bar */}
+                                    {/* Always-Visible Bottom Background Media Footer Strip */}
                                     {!isEditing && (
                                       <div
                                         className="slide-card-footer"
@@ -26293,24 +26308,16 @@ function MainOperatorConsole({
                   </div>
                 )}
 
-                <div className="broadcast-media-header">
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      minWidth: 0,
-                      overflow: "hidden",
-                    }}
-                  >
+                <div className="media-bin-header broadcast-media-header">
+                  <div className="media-bin-header-left">
                     <span className="broadcast-media-title">
-                      배경 미디어 &amp; 자막 소스
+                      배경 미디어 <span className="media-title-sub">&amp; 자막 소스</span>
                     </span>
 
-                    <div className="segmented-group" style={{ flexShrink: 0 }}>
+                    <div className="segmented-group media-bin-tabs">
                       <button
                         type="button"
-                        className={`seg-btn ${
+                        className={`seg-btn media-bin-tab-btn ${
                           mediaBinTab === "media" ? "is-selected" : ""
                         }`}
                         onClick={() => {
@@ -26324,7 +26331,7 @@ function MainOperatorConsole({
                       </button>
                       <button
                         type="button"
-                        className={`seg-btn ${
+                        className={`seg-btn media-bin-tab-btn ${
                           mediaBinTab === "plates" ? "is-selected" : ""
                         }`}
                         onClick={() => {
@@ -26335,7 +26342,7 @@ function MainOperatorConsole({
                           }
                         }}
                       >
-                        자막 배경 (
+                        자막배경 (
                         {BUILTIN_SUBTITLE_PLATES.length +
                           customSubtitlePlates.length +
                           subtitlePlateImages.length}
@@ -26344,20 +26351,12 @@ function MainOperatorConsole({
                     </div>
                   </div>
 
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      flexShrink: 0,
-                    }}
-                  >
+                  <div className="media-bin-header-actions">
                     {!isMediaDockCollapsed && mediaBinTab === "media" && (
                       <>
                         <button
                           type="button"
-                          className="btn-pill"
-                          style={{ height: "30px", padding: "0 11px" }}
+                          className="btn-pill media-bin-action-btn"
                           onClick={() => handlePickLocalVideoFiles()}
                           title="내 PC 배경 영상·동영상(MP4/MOV/WEBM) 및 이미지 파일을 추가합니다"
                         >
@@ -26366,16 +26365,14 @@ function MainOperatorConsole({
                         </button>
                         <button
                           type="button"
-                          className="btn-pill"
-                          style={{ height: "30px", padding: "0 10px" }}
+                          className="btn-pill media-bin-action-btn"
                           onClick={() => openSubtitlePlateStudio("presets")}
                         >
                           자막배경 디자인
                         </button>
                         <button
                           type="button"
-                          className="btn-pill"
-                          style={{ height: "30px", padding: "0 10px" }}
+                          className="btn-pill media-bin-action-btn"
                           onClick={() =>
                             invoke("open_source_folder").catch(() => {})
                           }
@@ -26390,8 +26387,7 @@ function MainOperatorConsole({
                       <>
                         <button
                           type="button"
-                          className="btn-pill"
-                          style={{ height: "30px", padding: "0 11px" }}
+                          className="btn-pill media-bin-action-btn"
                           onClick={() => handlePickSubtitlePlateImages(true)}
                         >
                           <SubtitlePlateStudioIconSvg size={12} />
@@ -26399,16 +26395,14 @@ function MainOperatorConsole({
                         </button>
                         <button
                           type="button"
-                          className="btn-pill"
-                          style={{ height: "30px", padding: "0 10px" }}
+                          className="btn-pill media-bin-action-btn"
                           onClick={() => openSubtitlePlateStudio("builder")}
                         >
                           + 커스텀 제작
                         </button>
                         <button
                           type="button"
-                          className="btn-pill"
-                          style={{ height: "30px", padding: "0 10px" }}
+                          className="btn-pill media-bin-action-btn"
                           onClick={() => openSubtitlePlateStudio("presets")}
                         >
                           자막배경 디자인
@@ -26418,8 +26412,7 @@ function MainOperatorConsole({
 
                     <button
                       type="button"
-                      className="btn-pill"
-                      style={{ height: "30px", padding: "0 10px" }}
+                      className="btn-pill media-bin-action-btn"
                       onClick={() => setIsMediaDockCollapsed((v) => !v)}
                       title={
                         isMediaDockCollapsed
@@ -27734,23 +27727,15 @@ function MainOperatorConsole({
                   <span className="broadcast-card-title">
                     빠른 자막 &amp; 말씀 추가
                   </span>
-                  <div
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "5px",
-                      flexShrink: 0,
-                    }}
-                  >
+                  <div className="quick-lyric-header-actions">
                     <button
                       type="button"
-                      className={`mini-slot-btn ${
+                      className={`mini-slot-btn quick-lyric-header-btn ${
                         isQuickOrderOptionsOpen ||
                         newDeckTitleInput.trim().length > 0
                           ? "primary"
                           : ""
                       }`}
-                      style={{ height: "28px", padding: "0 8px" }}
                       onClick={() => setIsQuickOrderOptionsOpen((v) => !v)}
                       title="새 예배 순서로 생성할 때 분류·제목·태그 옵션 열기/접기"
                     >
@@ -27762,8 +27747,7 @@ function MainOperatorConsole({
                     </button>
                     <button
                       type="button"
-                      className="mini-slot-btn"
-                      style={{ height: "28px", padding: "0 8px" }}
+                      className="mini-slot-btn quick-lyric-header-btn"
                       onClick={() =>
                         setQuickBulkLinesPerSlide((v) => (v === 2 ? 0 : 2))
                       }
@@ -27947,7 +27931,7 @@ function MainOperatorConsole({
             <div className="status-footer-right">
               <span>
                 dohyunlim/radiant-presenter · v
-                {appUpdateStatus.current_version || "0.2.4"}
+                {appUpdateStatus.current_version || "0.2.5"}
               </span>
               <span
                 className={`footer-broadcast-badge ${

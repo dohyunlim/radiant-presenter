@@ -218,7 +218,8 @@ $RequiredTsxTokens = @(
     "isBgTransportExpanded",
     "isMonitorDrawerOpen",
     "radiant_media_bin_height_v3",
-    "cardPreviewFontPx",
+    "cardPreviewFontSizeCss",
+    "clamp(13px, 1vw, 15px)",
     "slideEff.fontSize",
     "broadcast-scope-cycle-btn",
     "slide-footer-bg-thumb",
@@ -227,8 +228,19 @@ $RequiredTsxTokens = @(
     "broadcast-core-toolbar",
     "broadcast-style-popover",
     "media-hover-actions-overlay",
-    "slide-bg-mini-indicator",
+    "is-lyric-underlay",
+    "slide-lyric-balanced-text",
+    "slide-lyric-line",
+    "pro-section-bg-select",
+    "quick-lyric-header-btn",
+    "toolbar-order-bg-thumb",
+    "toolbar-order-cat-pill",
+    "toolbar-font-select",
+    "toolbar-transition-select",
+    "media-bin-header",
+    "media-bin-tab-btn",
     "formatSlideSectionBadgeLabel",
+    "formatCompactCategoryPillLabel",
     "isQuickOrderOptionsOpen",
     "dragOverSlidePos",
     "is-drop-before",
@@ -349,9 +361,20 @@ $RequiredCssTokens = @(
     ".broadcast-core-toolbar",
     ".broadcast-style-popover",
     ".slide-live-status-badge",
-    ".slide-bg-mini-indicator",
+    ".slide-bg-cue-strip.is-lyric-underlay",
     ".media-hover-actions-overlay",
-    "padding: 16px 18px",
+    ".media-bin-header",
+    ".media-bin-tab-btn",
+    ".media-bin-action-btn",
+    ".toolbar-font-select",
+    ".toolbar-transition-select",
+    ".slide-lyric-line",
+    ".pro-section-bg-select",
+    ".quick-lyric-header-btn",
+    "clamp(13px, 1vw, 15px)",
+    "text-wrap: balance",
+    "letter-spacing: -0.02em",
+    "padding: 10px 12px",
     "gap: 14px",
     "border: 2px solid #38BDF8 !important",
     ".broadcast-master-2x2",
@@ -401,8 +424,22 @@ if ($AppCss -match "\.slide-card\.tone-(verse|chorus|bridge|outro|video)\s*\{" -
     exit 1
 }
 if (-not ($AppCss -match "background:\s*#1E1E22\s*!important") -or -not ($AppCss -match "padding:\s*16px") -or -not ($AppCss -match "gap:\s*14px")) {
-    Write-Host "[FAIL] Unified #1E1E22 .slide-card body, 16px+ card padding, or 14px grid gap missing in src/App.css!" -ForegroundColor Red
+    Write-Host "[FAIL] Unified #1E1E22 .slide-card body, 16px grid padding, or 14px grid gap missing in src/App.css!" -ForegroundColor Red
     exit 1
+}
+if (-not ($AppCss -match "\.broadcast-slides-grid\s+\.slide-lyric-preview\s*\{[^}]*clamp\(13px,\s*1vw,\s*15px\)") -or -not ($AppCss -match "\.broadcast-slides-grid\s+\.slide-lyric-preview\s*\{[^}]*text-wrap:\s*balance") -or -not ($AppCss -match "\.broadcast-slides-grid\s+\.slide-lyric-preview\s*\{[^}]*letter-spacing:\s*-0\.02em") -or -not ($AppCss -match "\.broadcast-slides-grid\s+\.slide-lyric-preview\s*\{[^}]*word-break:\s*keep-all")) {
+    Write-Host "[FAIL] Missing v0.2.5 Korean lyric balance invariants (clamp(13px, 1vw, 15px), text-wrap: balance, letter-spacing: -0.02em, word-break: keep-all) on .slide-lyric-preview!" -ForegroundColor Red
+    exit 1
+}
+if (-not ($AppCss -match "\.slide-bg-cue-strip\.is-lyric-underlay\s*\{[^}]*opacity:\s*0\.24") -or -not ($AppCss -match "\.slide-card-footer\s*\{[^}]*opacity:\s*1\s*!important") -or ($AppCss -match "\.slide-card-footer\s*\{[^}]*opacity:\s*0\s*;")) {
+    Write-Host "[FAIL] Missing v0.2.5 always-visible .slide-bg-cue-strip.is-lyric-underlay (opacity: 0.24) or always-visible .slide-card-footer (opacity: 1 !important)!" -ForegroundColor Red
+    exit 1
+}
+foreach ($nowrapSel in @("\.broadcast-mode-btn", "\.broadcast-onair-pill", "\.broadcast-top-action-btn", "\.slide-tag-badge", "\.slide-live-status-badge", "\.media-bin-tab-btn", "\.media-bin-action-btn")) {
+    if (-not ($AppCss -match "$nowrapSel\s*\{[^}]*white-space:\s*nowrap") -or -not ($AppCss -match "$nowrapSel\s*\{[^}]*flex-shrink:\s*0")) {
+        Write-Host "[FAIL] Missing v0.2.5 overflow protection (white-space: nowrap & flex-shrink: 0) on $nowrapSel in src/App.css!" -ForegroundColor Red
+        exit 1
+    }
 }
 $MainConsoleParts = $AppTsx -split "function MainOperatorConsole"
 if ($MainConsoleParts.Count -lt 2) {
@@ -414,7 +451,7 @@ if ($MainConsoleOnAirCount -gt 1) {
     Write-Host "[FAIL] Duplicate 'ON AIR' badges detected in MainOperatorConsole ($MainConsoleOnAirCount found; max 1 allowed in top header)!" -ForegroundColor Red
     exit 1
 }
-Write-Host "  -> Neutral Dark v0.2.4 Palette (#F4F4F5/#D4D4D8/#A1A1AA), 0 Blurry Gray, Small Tag Badges, 16px Padding/14px Gap & Single ON AIR Badge ($MainConsoleOnAirCount) Verified (PASS)" -ForegroundColor Gray
+Write-Host "  -> Neutral Dark v0.2.5 Palette, Overflow-Proof Controls, Balanced Korean Lyrics (clamp 13~15px / text-wrap: balance), Always-Visible Slide BG Cues & Single ON AIR Badge ($MainConsoleOnAirCount) Verified (PASS)" -ForegroundColor Gray
 
 # 3E. Required Rust Backend Commands & Payload Fields in src-tauri/src/lib.rs
 $RequiredRustTokens = @(
