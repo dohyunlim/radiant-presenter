@@ -1,0 +1,90 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Radiant Presenter",
+  "mainBinaryName": "Radiant Presenter",
+  "version": "0.2.0",
+  "identifier": "com.radiant.presenter",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Radiant Presenter",
+        "width": 1380,
+        "height": 840,
+        "minWidth": 1060,
+        "minHeight": 680,
+        "center": true,
+        "decorations": false,
+        "dragDropEnabled": false,
+        "resizable": true,
+        "url": "index.html"
+      },
+      {
+        "label": "output",
+        "title": "Radiant Output #1",
+        "width": 896,
+        "height": 534,
+        "minWidth": 480,
+        "minHeight": 300,
+        "resizable": true,
+        "decorations": false,
+        "dragDropEnabled": false,
+        "url": "index.html?window=output"
+      },
+      {
+        "label": "slide-editor",
+        "title": "Radiant Presenter — 슬라이드 전용 편집 창",
+        "width": 940,
+        "height": 680,
+        "minWidth": 740,
+        "minHeight": 520,
+        "center": true,
+        "visible": false,
+        "resizable": true,
+        "decorations": false,
+        "dragDropEnabled": false,
+        "url": "index.html?window=slide-editor"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Radiant Church",
+    "copyright": "Copyright (c) Radiant Church. All rights reserved.",
+    "category": "Video",
+    "shortDescription": "Radiant Presenter — 예배 자막·성경·동영상 통합 송출 시스템",
+    "longDescription": "교회 예배를 위한 통합 프레젠테이션 송출 시스템 (새찬송가 645장·CCM 가사·66권 성경 내장, 유성 동영상 및 멀티 모니터 송출 지원)",
+    "resources": [
+      "WebView2Loader.dll"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installMode": "currentUser",
+        "languages": ["Korean", "English"],
+        "displayLanguageSelector": false
+      }
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}
