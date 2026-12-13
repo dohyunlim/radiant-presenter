@@ -4,11 +4,11 @@
     "github_repo":  "dohyunlim/radiant-presenter",
     "title":  "Radiant Presenter v0.2.0",
     "notes":  "GitHub 공식 다운로드 연동, 프로그램 내 [업데이트] 탭 원클릭 자동 업데이트, WorshipNote 주차별 콘티 연동, 전체화면 클린 송출 및 한글 자막 렌더링 개선",
-    "published_at":  "2026-12-13T06:17:17Z",
+    "published_at":  "2026-12-13T06:20:03Z",
     "setup_file":  "Radiant Presenter_0.2.0_x64-setup.exe",
-    "setup_size_bytes":  5719271,
+    "setup_size_bytes":  5719222,
     "setup_zip_file":  "Radiant Presenter_0.2.0_x64-setup.zip",
-    "setup_zip_size_bytes":  5703322,
+    "setup_zip_size_bytes":  5703277,
     "portable_file":  "Radiant Presenter.exe",
     "portable_size_bytes":  20108288
 }
