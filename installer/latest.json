@@ -4,11 +4,11 @@
     "github_repo":  "dohyunlim/radiant-presenter",
     "title":  "Radiant Presenter v0.2.5",
     "notes":  "상단 헤더·중앙 툴바·찬양 제목·활성 카드 헤더·하단 미디어 탭 5곳 텍스트 잘림(Overflow) 해결, 슬라이드 한글 가사 균형 줄바꿈(text-wrap: balance · clamp 13~15px · px-3) 최적화, 슬라이드 배경 프리뷰 및 적용 배경영상 하단 바 상시 표시 복원",
-    "published_at":  "2026-12-13T15:35:58Z",
+    "published_at":  "2026-12-13T15:40:49Z",
     "setup_file":  "Radiant Presenter_0.2.5_x64-setup.exe",
-    "setup_size_bytes":  5819876,
+    "setup_size_bytes":  5820300,
     "setup_zip_file":  "Radiant Presenter_0.2.5_x64-setup.zip",
-    "setup_zip_size_bytes":  5803962,
+    "setup_zip_size_bytes":  5804384,
     "portable_file":  "Radiant Presenter.exe",
     "portable_size_bytes":  20229632
 }
