@@ -8569,14 +8569,18 @@ function MainOperatorConsole({
   });
   const [savedProjects, setSavedProjects] = useState<WorshipProjectMeta[]>([]);
   const [projectStatusMsg, setProjectStatusMsg] = useState<string | null>(null);
+  const [isBgTransportExpanded, setIsBgTransportExpanded] =
+    useState<boolean>(false);
+  const [isMonitorDrawerOpen, setIsMonitorDrawerOpen] =
+    useState<boolean>(false);
   const [mediaBinHeight, setMediaBinHeight] = useState<number>(() => {
     try {
-      const saved = Number(localStorage.getItem("radiant_media_bin_height_v2"));
-      if (saved >= 130 && saved <= 480) return saved;
+      const saved = Number(localStorage.getItem("radiant_media_bin_height_v3"));
+      if (saved >= 130 && saved <= 460) return saved;
     } catch {
       // Ignore
     }
-    return 204;
+    return 186;
   });
   const [isResizingMediaBin, setIsResizingMediaBin] = useState<boolean>(false);
   const mediaBinResizeRef = useRef<{
@@ -12058,11 +12062,11 @@ function MainOperatorConsole({
         const deltaY = mediaBinResizeRef.current.startY - e.clientY;
         const nextH = Math.max(
           130,
-          Math.min(480, mediaBinResizeRef.current.startHeight + deltaY)
+          Math.min(460, mediaBinResizeRef.current.startHeight + deltaY)
         );
         setMediaBinHeight(nextH);
         try {
-          localStorage.setItem("radiant_media_bin_height_v2", String(nextH));
+          localStorage.setItem("radiant_media_bin_height_v3", String(nextH));
         } catch {
           // Ignore
         }
@@ -23914,7 +23918,7 @@ function MainOperatorConsole({
 
                   <span className="linear-view-count">
                     {isFocusedDeckView && !searchQuery.trim()
-                      ? `${activeDeck.slides.length} 슬라이드`
+                      ? `${activeDeck.slides.length}장`
                       : `${visibleDeckGroups.length}순서 · ${totalSlidesCount}장`}
                   </span>
 
@@ -23954,16 +23958,6 @@ function MainOperatorConsole({
                     type="button"
                     className="btn-pill"
                     style={{ height: "25px", padding: "0 9px" }}
-                    onClick={() => handleInsertBlankSlide(activeDeck.id)}
-                    title="자막 없이 배경만 송출하는 여백/간주 빈 슬라이드를 추가합니다"
-                  >
-                    + 빈 슬라이드
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn-pill"
-                    style={{ height: "25px", padding: "0 9px" }}
                     onClick={() => {
                       const targetId =
                         activeSlideId !== null &&
@@ -23983,51 +23977,21 @@ function MainOperatorConsole({
                   <button
                     type="button"
                     className={`btn-pill ${
-                      isEditingDeckMeta ? "primary-indigo" : ""
+                      isEditingDeckMeta || autoAdvanceSec > 0
+                        ? "primary-indigo"
+                        : ""
                     }`}
                     style={{ height: "25px", padding: "0 9px" }}
                     onClick={() => setIsEditingDeckMeta((v) => !v)}
-                    title="현재 순서 제목 · 분류 · 전용 배경 설정"
+                    title="현재 순서 제목 · 분류 · 전용 배경 · 빈 슬라이드 · 자동 넘김 설정"
                   >
                     <StudioSlidersSvg size={12} />
-                    <span>순서 설정</span>
+                    <span>
+                      {autoAdvanceSec > 0
+                        ? `순서 설정 · ${autoAdvanceSec}초`
+                        : "순서 설정"}
+                    </span>
                   </button>
-
-                  <select
-                    className="compact-select"
-                    style={{
-                      height: "25px",
-                      padding: "0 7px",
-                      fontSize: "10.5px",
-                      borderColor:
-                        autoAdvanceSec > 0
-                          ? "var(--broadcast-cyan)"
-                          : "var(--border-warm-strong)",
-                      color:
-                        autoAdvanceSec > 0
-                          ? "var(--accent-text)"
-                          : "var(--text-main)",
-                      fontWeight: autoAdvanceSec > 0 ? 700 : 600,
-                    }}
-                    value={autoAdvanceSec}
-                    onChange={(e) => {
-                      const sec = Number(e.target.value) || 0;
-                      setAutoAdvanceSec(sec);
-                      showProjectToast(
-                        sec > 0
-                          ? `[자동 넘김] 현재 순서 슬라이드를 ${sec}초 간격으로 순환 송출합니다.`
-                          : "[자동 넘김 해제] 수동 송출 모드로 전환되었습니다."
-                      );
-                    }}
-                    title="광고·환영·기도문 슬라이드 자동 넘김 타이머"
-                  >
-                    <option value={0}>자동 넘김 꺼짐</option>
-                    <option value={3}>자동 넘김 3초</option>
-                    <option value={5}>자동 넘김 5초</option>
-                    <option value={7}>자동 넘김 7초</option>
-                    <option value={10}>자동 넘김 10초</option>
-                    <option value={15}>자동 넘김 15초</option>
-                  </select>
 
                   <div className="studio-icon-pair">
                     <button
@@ -24082,8 +24046,8 @@ function MainOperatorConsole({
                       >
                         <VisualMediaCueThumb
                           media={activeDeckBgItem}
-                          width={32}
-                          height={18}
+                          width={28}
+                          height={16}
                           className="section-bg-visual-box"
                         />
                         <select
@@ -24091,8 +24055,8 @@ function MainOperatorConsole({
                           style={{
                             height: "20px",
                             fontSize: "10.5px",
-                            padding: "0 4px",
-                            maxWidth: "126px",
+                            padding: "0 3px",
+                            maxWidth: "92px",
                             border: "none",
                             background: "transparent",
                             fontWeight: 600,
@@ -24118,11 +24082,11 @@ function MainOperatorConsole({
                     <div className="broadcast-banner-style-strip">
                       <div
                         className="broadcast-style-chip"
-                        title="송출 자막 글꼴 빠른 선택"
+                        title="송출 자막 글꼴 빠른 선택 (내 PC 폰트 추가는 우측 스타일 상세에서 가능)"
                       >
-                        <span>글꼴:</span>
+                        <span>글꼴</span>
                         <select
-                          style={{ maxWidth: "102px" }}
+                          style={{ maxWidth: "86px" }}
                           value={toolbarEffectiveStyle.fontFamily}
                           onChange={(e) =>
                             handleToolbarStylePatch({
@@ -24145,31 +24109,12 @@ function MainOperatorConsole({
                             </option>
                           ))}
                         </select>
-                        <label
-                          style={{
-                            cursor: "pointer",
-                            color: "var(--accent-text)",
-                            fontWeight: 700,
-                            fontSize: "10px",
-                            paddingLeft: "2px",
-                          }}
-                          title="내 PC 폰트 파일(.ttf, .otf, .woff, .woff2) 추가"
-                        >
-                          +폰트
-                          <input
-                            type="file"
-                            accept=".ttf,.otf,.woff,.woff2"
-                            onChange={(e) => handleImportFontFile(e)}
-                            style={{ display: "none" }}
-                          />
-                        </label>
                       </div>
 
                       <div
                         className="broadcast-style-chip"
                         title="자막 글자 크기 빠른 조절 (30 ~ 90)"
                       >
-                        <span>크기:</span>
                         <div className="broadcast-size-stepper">
                           <button
                             type="button"
@@ -24214,38 +24159,12 @@ function MainOperatorConsole({
                         </div>
                       </div>
 
-                      <div
-                        className="broadcast-style-chip"
-                        title="슬라이드 자막 전환 효과"
-                      >
-                        <select
-                          value={toolbarEffectiveStyle.transitionType}
-                          onChange={(e) =>
-                            handleToolbarStylePatch({
-                              transitionType: e.target.value,
-                            })
-                          }
-                        >
-                          {TRANSITION_OPTIONS.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.label}
-                              {t.id !== "cut"
-                                ? ` ${(
-                                    toolbarEffectiveStyle.transitionDurationSec ??
-                                    0.35
-                                  ).toFixed(2)}s`
-                                : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
                       <button
                         type="button"
                         className={`toolbar-plate-trigger-btn ${
                           toolbarActivePlatePreset ? "is-active" : ""
                         }`}
-                        style={{ height: "26px", maxWidth: "178px" }}
+                        style={{ height: "26px", maxWidth: "142px" }}
                         onClick={() => openSubtitlePlateStudio("presets")}
                         title={
                           toolbarActivePlatePreset
@@ -24267,8 +24186,8 @@ function MainOperatorConsole({
                           {toolbarActivePlatePreset
                             ? toolbarActivePlatePreset.shortName
                             : toolbarEffectiveStyle.boxStyle === "none"
-                              ? "자막배경 투명"
-                              : "기본 와이드"}{" "}
+                              ? "투명"
+                              : "와이드"}{" "}
                           · {toolbarEffectiveStyle.boxOpacityPct}%
                         </span>
                       </button>
@@ -24278,9 +24197,9 @@ function MainOperatorConsole({
                         className={`btn-pill ${
                           isStyleDetailOpen ? "primary-indigo" : ""
                         }`}
-                        style={{ height: "26px", padding: "0 9px" }}
+                        style={{ height: "26px", padding: "0 8px" }}
                         onClick={() => setIsStyleDetailOpen((v) => !v)}
-                        title="적용 범위 · 배경 불투명도 · 세로 위치 · 가로 정렬 · 글자 색상 · 테두리 상세 설정"
+                        title="적용 범위 · 전환 효과 · 폰트 추가 · 배경 불투명도 · 세로 위치 · 가로 정렬 · 글자 색상 · 테두리 상세 설정"
                       >
                         <span>스타일 상세</span>
                         <BroadcastChevronSvg open={isStyleDetailOpen} size={11} />
@@ -24326,6 +24245,20 @@ function MainOperatorConsole({
                     </button>
                   </div>
 
+                  <label
+                    className="btn-pill sage-accent"
+                    style={{ height: "24px", padding: "0 8px", cursor: "pointer" }}
+                    title="내 PC 폰트 파일(.ttf, .otf, .woff, .woff2) 추가"
+                  >
+                    <span>+ 내 PC 폰트</span>
+                    <input
+                      type="file"
+                      accept=".ttf,.otf,.woff,.woff2"
+                      onChange={(e) => handleImportFontFile(e)}
+                      style={{ display: "none" }}
+                    />
+                  </label>
+
                   <div className="control-pill">
                     <span className="mono-tag">
                       크기 {toolbarEffectiveStyle.fontSize}
@@ -24359,6 +24292,24 @@ function MainOperatorConsole({
                       }
                     />
                   </div>
+
+                  <select
+                    className="compact-select"
+                    style={{ padding: "0 6px" }}
+                    value={toolbarEffectiveStyle.transitionType}
+                    onChange={(e) =>
+                      handleToolbarStylePatch({
+                        transitionType: e.target.value,
+                      })
+                    }
+                    title="슬라이드 자막 전환 효과"
+                  >
+                    {TRANSITION_OPTIONS.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        전환 · {t.label}
+                      </option>
+                    ))}
+                  </select>
 
                   {toolbarEffectiveStyle.transitionType !== "cut" && (
                     <select
@@ -24858,6 +24809,49 @@ function MainOperatorConsole({
                         {m.name}
                       </option>
                     ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="mini-slot-btn"
+                    onClick={() => handleInsertBlankSlide(activeDeck.id)}
+                    title="자막 없이 배경만 송출하는 여백/간주 빈 슬라이드 추가"
+                  >
+                    + 빈 슬라이드
+                  </button>
+                  <select
+                    className="compact-select"
+                    style={{
+                      height: "24px",
+                      padding: "0 6px",
+                      fontSize: "10.5px",
+                      borderColor:
+                        autoAdvanceSec > 0
+                          ? "var(--broadcast-cyan)"
+                          : "var(--border-warm-strong)",
+                      color:
+                        autoAdvanceSec > 0
+                          ? "var(--accent-text)"
+                          : "var(--text-main)",
+                      fontWeight: autoAdvanceSec > 0 ? 700 : 600,
+                    }}
+                    value={autoAdvanceSec}
+                    onChange={(e) => {
+                      const sec = Number(e.target.value) || 0;
+                      setAutoAdvanceSec(sec);
+                      showProjectToast(
+                        sec > 0
+                          ? `[자동 넘김] 현재 순서 슬라이드를 ${sec}초 간격으로 순환 송출합니다.`
+                          : "[자동 넘김 해제] 수동 송출 모드로 전환되었습니다."
+                      );
+                    }}
+                    title="광고·환영·기도문 슬라이드 자동 넘김 타이머"
+                  >
+                    <option value={0}>자동 넘김 꺼짐</option>
+                    <option value={3}>자동 넘김 3초</option>
+                    <option value={5}>자동 넘김 5초</option>
+                    <option value={7}>자동 넘김 7초</option>
+                    <option value={10}>자동 넘김 10초</option>
+                    <option value={15}>자동 넘김 15초</option>
                   </select>
                   <button
                     type="button"
@@ -26253,45 +26247,76 @@ function MainOperatorConsole({
                           : formatWallClockHhMmSs(programClockMs)}
                       </span>
                       <div
-                        className="broadcast-vu-meter"
-                        title={
-                          isFgAudioActive
-                            ? `전면 영상 오디오 출력 중 (${Math.round(
-                                transportVolume * 100
-                              )}%)`
-                            : "프로그램 송출 신호 미터"
-                        }
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "7px",
+                          flexShrink: 0,
+                        }}
                       >
-                        {[0, 1].map((rowIdx) => (
-                          <div key={rowIdx} className="vu-row">
-                            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((segIdx) => {
-                              const rowThreshold =
-                                rowIdx === 0
-                                  ? litSegments
-                                  : Math.max(1, litSegments - 1);
-                              const isLit = segIdx < rowThreshold;
-                              const colorCls =
-                                segIdx >= 8
-                                  ? "seg-red"
-                                  : segIdx >= 6
-                                    ? "seg-amber"
-                                    : "seg-green";
-                              return (
-                                <span
-                                  key={segIdx}
-                                  className={`vu-seg ${colorCls} ${
-                                    isLit ? "is-lit" : ""
-                                  }`}
-                                />
-                              );
-                            })}
-                          </div>
-                        ))}
+                        {activeMediaKind === "video" &&
+                          activePlaybackRole === "background" && (
+                            <button
+                              type="button"
+                              className={`program-bg-transport-btn ${
+                                isBgTransportExpanded ? "is-open" : ""
+                              }`}
+                              onClick={() =>
+                                setIsBgTransportExpanded((v) => !v)
+                              }
+                              title="배경 루프 영상 재생 · 타임라인 탐색 · 종료 동작 제어 열기/접기"
+                            >
+                              <span>영상 제어</span>
+                              <BroadcastChevronSvg
+                                open={isBgTransportExpanded}
+                                size={9}
+                              />
+                            </button>
+                          )}
+                        <div
+                          className="broadcast-vu-meter"
+                          title={
+                            isFgAudioActive
+                              ? `전면 영상 오디오 출력 중 (${Math.round(
+                                  transportVolume * 100
+                                )}%)`
+                              : "프로그램 송출 신호 미터"
+                          }
+                        >
+                          {[0, 1].map((rowIdx) => (
+                            <div key={rowIdx} className="vu-row">
+                              {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((segIdx) => {
+                                const rowThreshold =
+                                  rowIdx === 0
+                                    ? litSegments
+                                    : Math.max(1, litSegments - 1);
+                                const isLit = segIdx < rowThreshold;
+                                const colorCls =
+                                  segIdx >= 8
+                                    ? "seg-red"
+                                    : segIdx >= 6
+                                      ? "seg-amber"
+                                      : "seg-green";
+                                return (
+                                  <span
+                                    key={segIdx}
+                                    className={`vu-seg ${colorCls} ${
+                                      isLit ? "is-lit" : ""
+                                    }`}
+                                  />
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     </div>
 
-                    {/* Live Video Transport Bar (Active whenever a video is loaded) */}
-                    {activeMediaKind === "video" && (() => {
+                    {/* Live Video Transport Bar (Auto-open for foreground video, 1-click expandable for background loop) */}
+                    {activeMediaKind === "video" &&
+                      (activePlaybackRole === "foreground" ||
+                        isBgTransportExpanded) &&
+                      (() => {
                       const durSec = Math.max(0, videoProgress.durationSec);
                       const curSec = isScrubbingTimeline
                         ? scrubPreviewSec
@@ -26647,49 +26672,104 @@ function MainOperatorConsole({
                   </button>
                 </div>
 
-                {/* Multi-Monitor & Windowed Output Sub-Bar */}
-                <div className="broadcast-monitors-subbar">
+                {/* Sleek Collapsible Multi-Monitor & Windowed Output Drawer */}
+                <button
+                  type="button"
+                  className={`broadcast-monitor-drawer-toggle ${
+                    isMonitorDrawerOpen ? "is-open" : ""
+                  }`}
+                  onClick={() => setIsMonitorDrawerOpen((v) => !v)}
+                  title="모니터별 창모드 · 전체화면 · 4채널 확장 송출 제어 열기/접기"
+                >
                   <span
-                    className="mono-tag"
-                    style={{ fontSize: "10.5px", fontWeight: 700 }}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      minWidth: 0,
+                    }}
                   >
-                    연결 모니터 ({Math.max(1, monitors.length)}대)
+                    <span
+                      className={`on-air-red-dot ${
+                        outputChannels.some((c) => c.is_visible)
+                          ? "is-active"
+                          : ""
+                      }`}
+                    />
+                    <span>
+                      모니터 · 창모드 제어 ({Math.max(1, monitors.length)}대)
+                    </span>
                   </span>
-                  <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      onClick={() =>
-                        void handleMultiChannelControl(
-                          "windowed",
-                          0,
-                          slotMonitors[0]
-                        )
-                      }
-                      title="통합 창모드 송출 창 열기"
-                    >
-                      통합 창모드
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      onClick={refreshMonitors}
-                      title="연결된 모니터 목록 새로고침"
-                    >
-                      연결 확인
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      onClick={() => setShowAllMonitorSlots((v) => !v)}
-                      title="최대 4대 모니터 확장 채널 매트릭스 열기/접기"
-                    >
-                      {showAllMonitorSlots ? "간단히" : "4채널 확장"}
-                    </button>
-                  </div>
-                </div>
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      color: anyFullscreenOutput
+                        ? "var(--on-air-red)"
+                        : outputChannels.some((c) => c.is_visible)
+                          ? "var(--linear-green)"
+                          : "var(--text-muted)",
+                      fontSize: "10px",
+                      fontWeight: 700,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <span>
+                      {anyFullscreenOutput
+                        ? "전체화면 송출 중"
+                        : outputChannels.some((c) => c.is_visible)
+                          ? "창모드 활성"
+                          : "대기"}
+                    </span>
+                    <BroadcastChevronSvg open={isMonitorDrawerOpen} size={10} />
+                  </span>
+                </button>
 
-                <div className="unified-broadcast-panel">
+                {isMonitorDrawerOpen && (
+                  <>
+                    <div className="broadcast-monitors-subbar">
+                      <span
+                        className="mono-tag"
+                        style={{ fontSize: "10.5px", fontWeight: 700 }}
+                      >
+                        연결 모니터 ({Math.max(1, monitors.length)}대)
+                      </span>
+                      <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="mini-slot-btn"
+                          onClick={() =>
+                            void handleMultiChannelControl(
+                              "windowed",
+                              0,
+                              slotMonitors[0]
+                            )
+                          }
+                          title="통합 창모드 송출 창 열기"
+                        >
+                          통합 창모드
+                        </button>
+                        <button
+                          type="button"
+                          className="mini-slot-btn"
+                          onClick={refreshMonitors}
+                          title="연결된 모니터 목록 새로고침"
+                        >
+                          연결 확인
+                        </button>
+                        <button
+                          type="button"
+                          className="mini-slot-btn"
+                          onClick={() => setShowAllMonitorSlots((v) => !v)}
+                          title="최대 4대 모니터 확장 채널 매트릭스 열기/접기"
+                        >
+                          {showAllMonitorSlots ? "간단히" : "4채널 확장"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="unified-broadcast-panel">
                   <div className="connected-monitors-list">
                     {(monitors.length > 0
                       ? monitors.slice(0, 4)
@@ -26975,6 +27055,8 @@ function MainOperatorConsole({
                     </div>
                   )}
                 </div>
+                  </>
+                )}
               </div>
 
               {/* Block 3: 빠른 자막 & 말씀 추가 */}
@@ -26984,7 +27066,7 @@ function MainOperatorConsole({
                   flex: 1,
                   display: "flex",
                   flexDirection: "column",
-                  minHeight: "185px",
+                  minHeight: "148px",
                 }}
               >
                 <div className="broadcast-card-header">
@@ -27010,7 +27092,7 @@ function MainOperatorConsole({
                   style={{
                     display: "flex",
                     flexDirection: "column",
-                    gap: "6px",
+                    gap: "5px",
                     flex: 1,
                     minHeight: 0,
                   }}
@@ -27020,7 +27102,7 @@ function MainOperatorConsole({
                       type="text"
                       className="studio-input"
                       style={{
-                        height: "28px",
+                        height: "27px",
                         padding: "0 8px",
                         fontSize: "11.5px",
                       }}
@@ -27041,7 +27123,7 @@ function MainOperatorConsole({
                     <button
                       type="button"
                       className="mini-slot-btn primary"
-                      style={{ height: "28px", padding: "0 8px" }}
+                      style={{ height: "27px", padding: "0 8px" }}
                       onClick={() =>
                         void handleQuickBibleRefAdd(
                           bibleQuickRefInput,
@@ -27055,7 +27137,7 @@ function MainOperatorConsole({
                     <button
                       type="button"
                       className="mini-slot-btn"
-                      style={{ height: "28px", padding: "0 7px" }}
+                      style={{ height: "27px", padding: "0 7px" }}
                       onClick={openBibleStudioModal}
                       title="성경 66권 전체 스튜디오 열기"
                     >
@@ -27066,14 +27148,14 @@ function MainOperatorConsole({
                   <div
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "74px minmax(0, 1fr) 64px",
+                      gridTemplateColumns: "72px minmax(0, 1fr) 62px",
                       gap: "4px",
                       alignItems: "center",
                     }}
                   >
                     <select
                       className="compact-select"
-                      style={{ height: "26px", width: "100%" }}
+                      style={{ height: "25px", width: "100%" }}
                       value={bulkTargetCategory}
                       onChange={(e) => setBulkTargetCategory(e.target.value)}
                     >
@@ -27085,7 +27167,7 @@ function MainOperatorConsole({
                     <input
                       type="text"
                       className="studio-input"
-                      style={{ height: "26px", padding: "0 7px" }}
+                      style={{ height: "25px", padding: "0 7px" }}
                       value={newDeckTitleInput}
                       onChange={(e) => setNewDeckTitleInput(e.target.value)}
                       placeholder="새 순서 제목 (비우면 현재 순서)"
@@ -27093,7 +27175,7 @@ function MainOperatorConsole({
                     <input
                       type="text"
                       className="studio-input"
-                      style={{ height: "26px", padding: "0 7px" }}
+                      style={{ height: "25px", padding: "0 7px" }}
                       value={newSectionTag}
                       onChange={(e) => setNewSectionTag(e.target.value)}
                       placeholder="태그"
@@ -27102,7 +27184,7 @@ function MainOperatorConsole({
 
                   <textarea
                     className="studio-textarea"
-                    style={{ flex: 1, minHeight: "62px", resize: "none" }}
+                    style={{ flex: 1, minHeight: "48px", resize: "none" }}
                     value={newLyricBulk}
                     onChange={(e) => setNewLyricBulk(e.target.value)}
                     placeholder="자막 직접 입력 (찬양 가사 · 기도문 · 광고 내용을 입력하거나 붙여넣으세요)"
@@ -27142,6 +27224,18 @@ function MainOperatorConsole({
           (activePlaybackRole === "foreground" &&
             activeMediaKind === "video") ||
           anyFullscreenOutput;
+        const compactGpuName = (() => {
+          const modelMatch = gpuRendererName.match(
+            /(NVIDIA GeForce [^,(]+|NVIDIA RTX [^,(]+|AMD Radeon [^,(]+|Intel\(R\) [^,(]+|Apple M\d[^,(]*)/i
+          );
+          if (modelMatch?.[1]) return modelMatch[1].trim();
+          if (gpuRendererName.startsWith("ANGLE (")) {
+            const parts = gpuRendererName.slice(7, -1).split(",");
+            const mid = (parts[1] || parts[0] || "").replace(/\(0x[0-9a-f]+\).*/i, "").replace(/Direct3D.*/i, "").trim();
+            if (mid) return mid;
+          }
+          return gpuRendererName;
+        })();
         return (
           <footer className="status-footer">
             <div
@@ -27151,7 +27245,7 @@ function MainOperatorConsole({
               }`}
             >
               OUTPUT: {videoHealth.resolution} @ 60fps &nbsp;|&nbsp; GPU:{" "}
-              {gpuRendererName} &nbsp;|&nbsp; LATENCY: {switchLatencyMs}ms
+              {compactGpuName} &nbsp;|&nbsp; LATENCY: {switchLatencyMs}ms
               &nbsp;|&nbsp; DROP: {videoHealth.dropped_frames} &nbsp;|&nbsp;
               모니터: {Math.max(1, monitors.length)}대
             </div>

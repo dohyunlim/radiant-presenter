@@ -214,7 +214,10 @@ $RequiredTsxTokens = @(
     "broadcast-master-2x2",
     "next-order-preview-bar",
     "media-add-dashed-card",
-    "broadcast-vu-meter"
+    "broadcast-vu-meter",
+    "isBgTransportExpanded",
+    "isMonitorDrawerOpen",
+    "radiant_media_bin_height_v3"
 )
 
 foreach ($token in $RequiredTsxTokens) {
@@ -324,7 +327,9 @@ $RequiredCssTokens = @(
     ".broadcast-master-2x2",
     ".next-order-preview-bar",
     ".media-add-dashed-card",
-    ".broadcast-vu-meter"
+    ".broadcast-vu-meter",
+    ".program-bg-transport-btn",
+    ".broadcast-monitor-drawer-toggle"
 )
 
 foreach ($token in $RequiredCssTokens) {
