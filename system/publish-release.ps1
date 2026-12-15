@@ -423,7 +423,7 @@ $BuiltExeCandidates = @(
     (Join-Path $env:USERPROFILE ".cargo\radiant-target\release\Radiant Presenter.exe"),
     (Join-Path $SystemDir "src-tauri\target\release\radiant-temp.exe")
 )
-$BuiltExeSource = $BuiltExeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+$BuiltExeSource = $BuiltExeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending | Select-Object -First 1
 if (-not $BuiltExeSource) {
     Write-Host "[오류] 빌드된 실행 파일(Radiant Presenter.exe)을 찾을 수 없습니다." -ForegroundColor Red
     exit 1
@@ -433,7 +433,7 @@ $BuiltSetupCandidates = @(
     (Join-Path $SystemDir "src-tauri\target\release\bundle\nsis\$SetupFileName"),
     (Join-Path $env:USERPROFILE ".cargo\radiant-target\release\bundle\nsis\$SetupFileName")
 )
-$BuiltSetupSource = $BuiltSetupCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+$BuiltSetupSource = $BuiltSetupCandidates | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending | Select-Object -First 1
 if (-not $BuiltSetupSource) {
     Write-Host "[오류] 빌드된 NSIS 설치 파일($SetupFileName)을 찾을 수 없습니다." -ForegroundColor Red
     exit 1

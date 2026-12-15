@@ -1,0 +1,118 @@
+name: Build macOS Universal Installer (DMG)
+
+on:
+  push:
+    branches:
+      - macos-installer
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      attach_to_release:
+        description: "Attach built Universal .dmg to matching GitHub Release tag (vX.Y.Z)"
+        required: false
+        default: "true"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-universal:
+    name: Build Radiant Presenter macOS Universal (.dmg & .app)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: "system/package-lock.json"
+
+      - name: Setup Rust Toolchain (Apple Silicon + Intel Universal Targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Rust Build Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "system/src-tauri -> target"
+
+      - name: Install Frontend Dependencies
+        working-directory: system
+        run: npm ci
+
+      - name: Run Frontend TypeScript & Production Bundle Verification
+        working-directory: system
+        run: |
+          npx tsc --noEmit
+          npx vite build
+
+      - name: Build Universal macOS .app and .dmg Installer
+        working-directory: system
+        run: |
+          npx tauri build --target universal-apple-darwin --bundles dmg,app
+
+      - name: Ad-Hoc Code Sign & Stage macOS Installer Artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./system/package.json').version")
+          BUNDLE_DIR="system/src-tauri/target/universal-apple-darwin/release/bundle"
+          mkdir -p macos-dist
+
+          APP_PATH=$(find "$BUNDLE_DIR/macos" -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -n "$APP_PATH" ]; then
+            codesign --force --deep --sign - "$APP_PATH"
+            tar -czf "macos-dist/Radiant Presenter_${VERSION}_universal.app.tar.gz" -C "$(dirname "$APP_PATH")" "$(basename "$APP_PATH")"
+          fi
+
+          DMG_PATH=$(find "$BUNDLE_DIR/dmg" -maxdepth 1 -name "*.dmg" | head -n 1)
+          if [ -z "$DMG_PATH" ]; then
+            echo "ERROR: Built .dmg file not found in $BUNDLE_DIR/dmg"
+            exit 1
+          fi
+          TARGET_DMG="macos-dist/Radiant Presenter_${VERSION}_universal.dmg"
+          cp -f "$DMG_PATH" "$TARGET_DMG"
+          codesign --force --sign - "$TARGET_DMG" || true
+
+          cat > macos-dist/MACOS_INSTALL_GUIDE_KO.txt << 'EOF'
+          [Radiant Presenter — macOS 설치 안내 (Apple Silicon M1~M4 & Intel 통합 버전)]
+
+          1. 'Radiant Presenter_0.2.5_universal.dmg' 파일을 더블클릭하여 마운트합니다.
+          2. 열린 창에서 'Radiant Presenter' 아이콘을 'Applications(응용 프로그램)' 폴더로 드래그합니다.
+          3. 최초 1회 실행 시 macOS 보안 확인 창이 나타나면:
+             - Finder의 '응용 프로그램' 폴더에서 'Radiant Presenter'를 우클릭(Control+클릭) -> [열기]를 누르거나,
+             - [시스템 설정] -> [개인정보 보호 및 보안] 하단의 [확인 없이 열기]를 클릭하면 이후부터 바로 실행됩니다.
+             - 또는 터미널에서 아래 명령어 1줄을 실행하면 즉시 해제됩니다:
+               xattr -cr "/Applications/Radiant Presenter.app"
+          4. 예배 순서(projects/)와 배경 미디어·폰트(source/)는
+             '~/Library/Application Support/Radiant Presenter/' 경로에 안전하게 보존됩니다.
+          EOF
+
+          ls -lh macos-dist/
+
+      - name: Upload macOS Universal DMG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Radiant-Presenter-macOS-Universal
+          path: macos-dist/*
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach Universal DMG to GitHub Release (Optional)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./system/package.json').version")
+          TAG="v${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Uploading macOS Universal .dmg to existing release $TAG..."
+            gh release upload "$TAG" macos-dist/*.dmg macos-dist/*.app.tar.gz --clobber
+          fi

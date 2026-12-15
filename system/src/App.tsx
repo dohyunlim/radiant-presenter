@@ -18,6 +18,7 @@ export interface VideoPayload {
   volume?: number | null;
   muted?: boolean | null;
   end_behavior?: VideoEndBehavior | null;
+  playback_rate?: number | null;
 }
 
 export interface ExternalMediaItem {
@@ -38,7 +39,8 @@ export type VideoTransportAction =
   | "restart"
   | "set_volume"
   | "set_muted"
-  | "set_end_behavior";
+  | "set_end_behavior"
+  | "set_playback_rate";
 
 export interface VideoTransportPayload {
   action: VideoTransportAction;
@@ -3943,7 +3945,8 @@ function generateVideoThumbnail(objectUrl: string): Promise<{
  */
 function useStageWidth(
   stageRef: React.RefObject<HTMLDivElement | null>,
-  defaultWidth: number
+  defaultWidth: number,
+  activeTrigger?: unknown
 ): number {
   const [stageWidth, setStageWidth] = useState<number>(defaultWidth);
 
@@ -3959,6 +3962,11 @@ function useStageWidth(
     };
 
     commitWidth(el.getBoundingClientRect().width);
+    const rafId = requestAnimationFrame(() => {
+      if (stageRef.current) {
+        commitWidth(stageRef.current.getBoundingClientRect().width);
+      }
+    });
 
     const ro = new ResizeObserver((entries) => {
       const entryW =
@@ -3972,10 +3980,11 @@ function useStageWidth(
     window.addEventListener("resize", handleWinResize);
 
     return () => {
+      cancelAnimationFrame(rafId);
       ro.disconnect();
       window.removeEventListener("resize", handleWinResize);
     };
-  }, [stageRef]);
+  }, [stageRef, activeTrigger]);
 
   return stageWidth;
 }
@@ -4008,6 +4017,10 @@ export interface StageOverlayState {
   isCountdownActive: boolean;
   noticeText: string;
   isNoticeActive: boolean;
+  noticeAutoClearEpochMs?: number | null;
+  isLogoScreenActive?: boolean;
+  logoTitle?: string;
+  logoSubtitle?: string;
 }
 
 export const DEFAULT_STAGE_OVERLAY_STATE: StageOverlayState = {
@@ -4016,6 +4029,10 @@ export const DEFAULT_STAGE_OVERLAY_STATE: StageOverlayState = {
   isCountdownActive: false,
   noticeText: "",
   isNoticeActive: false,
+  noticeAutoClearEpochMs: null,
+  isLogoScreenActive: false,
+  logoTitle: "RADIANT CHURCH",
+  logoSubtitle: "예배와 말씀의 자리에 오신 여러분을 환영합니다",
 };
 
 export function areStageOverlaysEqual(
@@ -4027,7 +4044,11 @@ export function areStageOverlaysEqual(
     a.countdownLabel === b.countdownLabel &&
     a.isCountdownActive === b.isCountdownActive &&
     a.noticeText === b.noticeText &&
-    a.isNoticeActive === b.isNoticeActive
+    a.isNoticeActive === b.isNoticeActive &&
+    (a.noticeAutoClearEpochMs ?? null) === (b.noticeAutoClearEpochMs ?? null) &&
+    Boolean(a.isLogoScreenActive) === Boolean(b.isLogoScreenActive) &&
+    (a.logoTitle || "RADIANT CHURCH") === (b.logoTitle || "RADIANT CHURCH") &&
+    (a.logoSubtitle || "") === (b.logoSubtitle || "")
   );
 }
 
@@ -4047,6 +4068,19 @@ export function loadStageOverlayState(): StageOverlayState {
         ? false
         : Boolean(parsed.isCountdownActive) && rawTarget !== null;
       const nextTargetEpochMs = nextCountdownActive ? rawTarget : null;
+      const rawNoticeAutoClear =
+        typeof parsed.noticeAutoClearEpochMs === "number"
+          ? parsed.noticeAutoClearEpochMs
+          : null;
+      const isExpiredNotice =
+        Boolean(parsed.isNoticeActive) &&
+        rawNoticeAutoClear !== null &&
+        rawNoticeAutoClear <= Date.now();
+      const nextNoticeActive =
+        !isExpiredNotice &&
+        Boolean(parsed.isNoticeActive) &&
+        typeof parsed.noticeText === "string" &&
+        parsed.noticeText.trim().length > 0;
       const normalized: StageOverlayState = {
         countdownTargetEpochMs: nextTargetEpochMs,
         countdownLabel:
@@ -4055,12 +4089,19 @@ export function loadStageOverlayState(): StageOverlayState {
             : "예배 시작 카운트다운",
         isCountdownActive: nextCountdownActive,
         noticeText: typeof parsed.noticeText === "string" ? parsed.noticeText : "",
-        isNoticeActive:
-          Boolean(parsed.isNoticeActive) &&
-          typeof parsed.noticeText === "string" &&
-          parsed.noticeText.trim().length > 0,
+        isNoticeActive: nextNoticeActive,
+        noticeAutoClearEpochMs: nextNoticeActive ? rawNoticeAutoClear : null,
+        isLogoScreenActive: Boolean(parsed.isLogoScreenActive),
+        logoTitle:
+          typeof parsed.logoTitle === "string" && parsed.logoTitle.trim()
+            ? parsed.logoTitle.trim()
+            : "RADIANT CHURCH",
+        logoSubtitle:
+          typeof parsed.logoSubtitle === "string"
+            ? parsed.logoSubtitle.trim()
+            : "예배와 말씀의 자리에 오신 여러분을 환영합니다",
       };
-      if (isExpiredCountdown) {
+      if (isExpiredCountdown || isExpiredNotice) {
         try {
           localStorage.setItem(
             STAGE_OVERLAY_STORAGE_KEY,
@@ -5662,7 +5703,7 @@ function ProportionalSubtitleStage(props: {
   fontReadyRev?: number;
 }) {
   const { slide, stageWidth, showHiddenHint = false, fontReadyRev = 0 } = props;
-  const scale = Math.max(0.15, stageWidth / 1280);
+  const scale = Math.max(0.1, stageWidth / 1560);
   const isLargeStage = stageWidth >= 640;
 
   const [stageOverlay, setStageOverlay] = useState<StageOverlayState>(() =>
@@ -5729,9 +5770,41 @@ function ProportionalSubtitleStage(props: {
     };
   }, [stageOverlay.isCountdownActive, stageOverlay.countdownTargetEpochMs]);
 
+  // Single one-shot timer for auto-clearing emergency notice banner when noticeAutoClearEpochMs is set
+  useEffect(() => {
+    const clearAt = stageOverlay.noticeAutoClearEpochMs ?? null;
+    if (!stageOverlay.isNoticeActive || clearAt === null) {
+      return;
+    }
+    const waitMs = Math.max(50, clearAt - Date.now());
+    const timeoutId = window.setTimeout(() => {
+      const cur = loadStageOverlayState();
+      if (
+        cur.isNoticeActive &&
+        cur.noticeAutoClearEpochMs !== null &&
+        cur.noticeAutoClearEpochMs !== undefined &&
+        cur.noticeAutoClearEpochMs <= Date.now() + 80
+      ) {
+        const cleared: StageOverlayState = {
+          ...cur,
+          isNoticeActive: false,
+          noticeAutoClearEpochMs: null,
+        };
+        setStageOverlay(cleared);
+        saveStageOverlayState(cleared);
+      } else {
+        setStageOverlay(cur);
+      }
+    }, waitMs);
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [stageOverlay.isNoticeActive, stageOverlay.noticeAutoClearEpochMs]);
+
   const padY = (32.0 * scale).toFixed(1);
   const padX = (18.0 * scale).toFixed(1);
 
+  const hasLogoStandbyOverlay = Boolean(stageOverlay.isLogoScreenActive);
   const hasNoticeOverlay =
     stageOverlay.isNoticeActive && stageOverlay.noticeText.trim().length > 0;
   const remainingCountdownMs =
@@ -5745,6 +5818,56 @@ function ProportionalSubtitleStage(props: {
 
   const renderIndependentStageOverlays = () => (
     <>
+      {hasLogoStandbyOverlay && (
+        <div
+          className="stage-logo-standby-overlay"
+          style={{
+            gap: `${(16 * scale).toFixed(1)}px`,
+            padding: `${(36 * scale).toFixed(1)}px ${(48 * scale).toFixed(1)}px`,
+          }}
+        >
+          <div
+            className="stage-logo-emblem-ring"
+            style={{
+              width: `${Math.max(24, Math.round(112 * scale))}px`,
+              height: `${Math.max(24, Math.round(112 * scale))}px`,
+              borderRadius: `${Math.max(8, Math.round(28 * scale))}px`,
+            }}
+          >
+            <RadiantSanctuaryCrestSvg
+              color="#E5C878"
+              strokeWidth={1.65}
+              size={Math.max(16, Math.round(68 * scale))}
+            />
+          </div>
+          <div
+            className="stage-logo-title"
+            style={{
+              fontSize: `${(44 * scale).toFixed(1)}px`,
+            }}
+          >
+            {(stageOverlay.logoTitle || "RADIANT CHURCH").trim()}
+          </div>
+          <div
+            className="stage-logo-divider"
+            style={{
+              width: `${Math.max(28, Math.round(160 * scale))}px`,
+              height: `${Math.max(1, Math.round(2 * scale))}px`,
+            }}
+          />
+          {Boolean((stageOverlay.logoSubtitle || "").trim()) && (
+            <div
+              className="stage-logo-subtitle"
+              style={{
+                fontSize: `${(22 * scale).toFixed(1)}px`,
+              }}
+            >
+              {(stageOverlay.logoSubtitle || "").trim()}
+            </div>
+          )}
+        </div>
+      )}
+
       {hasNoticeOverlay && (
         <div
           className="stage-notice-banner"
@@ -7125,6 +7248,7 @@ const LivePreviewMediaLayer = React.memo(function LivePreviewMediaLayer(props: {
   presetClass: string | null;
   playbackRole?: VideoPlaybackRole;
   endBehavior?: VideoEndBehavior;
+  playbackRate?: number;
 }) {
   const {
     mediaKind,
@@ -7132,6 +7256,7 @@ const LivePreviewMediaLayer = React.memo(function LivePreviewMediaLayer(props: {
     presetClass,
     playbackRole = "background",
     endBehavior = "loop",
+    playbackRate = 1.0,
   } = props;
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewHoldCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -7140,9 +7265,20 @@ const LivePreviewMediaLayer = React.memo(function LivePreviewMediaLayer(props: {
   const crossfadeCleanupTimerRef = useRef<number | null>(null);
   const endBehaviorRef = useRef<VideoEndBehavior>(endBehavior);
   endBehaviorRef.current = endBehavior;
+  const playbackRateRef = useRef<number>(playbackRate);
+  playbackRateRef.current = playbackRate;
   const [isVideoReady, setIsVideoReady] = useState<boolean>(false);
   const [hasHoldFrame, setHasHoldFrame] = useState<boolean>(false);
   const [isBlackoutEnded, setIsBlackoutEnded] = useState<boolean>(false);
+
+  useEffect(() => {
+    const vid = previewVideoRef.current;
+    if (!vid) return;
+    const safeRate = Math.max(0.25, Math.min(3.0, Number(playbackRate) || 1.0));
+    playbackRateRef.current = safeRate;
+    vid.defaultPlaybackRate = safeRate;
+    vid.playbackRate = safeRate;
+  }, [playbackRate]);
 
   const clearPreviewCrossfadeTimer = () => {
     if (crossfadeCleanupTimerRef.current !== null) {
@@ -7182,11 +7318,17 @@ const LivePreviewMediaLayer = React.memo(function LivePreviewMediaLayer(props: {
     }
 
     if (mediaKind === "video" && mediaUrl) {
+      const safeRate = Math.max(
+        0.25,
+        Math.min(3.0, Number(playbackRateRef.current) || 1.0)
+      );
       setIsVideoReady(false);
       vid.muted = true;
       vid.loop = endBehavior === "loop";
+      vid.defaultPlaybackRate = safeRate;
       vid.src = mediaUrl;
       vid.load();
+      vid.playbackRate = safeRate;
       if (playbackRole === "foreground") {
         try {
           vid.currentTime = 0;
@@ -7266,6 +7408,14 @@ const LivePreviewMediaLayer = React.memo(function LivePreviewMediaLayer(props: {
             if (cmd.mode !== "black") setIsBlackoutEnded(false);
           }
           break;
+        case "set_playback_rate":
+          if (typeof cmd.value === "number" && Number.isFinite(cmd.value)) {
+            const nextRate = Math.max(0.25, Math.min(3.0, cmd.value));
+            playbackRateRef.current = nextRate;
+            vid.defaultPlaybackRate = nextRate;
+            vid.playbackRate = nextRate;
+          }
+          break;
         default:
           break;
       }
@@ -7331,10 +7481,27 @@ const LivePreviewMediaLayer = React.memo(function LivePreviewMediaLayer(props: {
         disableRemotePlayback
         preload="auto"
         onLoadedData={() => {
+          const vid = previewVideoRef.current;
+          if (vid) {
+            const safeRate = Math.max(
+              0.25,
+              Math.min(3.0, Number(playbackRateRef.current) || 1.0)
+            );
+            vid.defaultPlaybackRate = safeRate;
+            vid.playbackRate = safeRate;
+          }
           setIsVideoReady(true);
           schedulePreviewHoldRelease();
         }}
         onPlaying={() => {
+          const vid = previewVideoRef.current;
+          if (vid) {
+            const safeRate = Math.max(
+              0.25,
+              Math.min(3.0, Number(playbackRateRef.current) || 1.0)
+            );
+            vid.playbackRate = safeRate;
+          }
           setIsVideoReady(true);
           setIsBlackoutEnded(false);
           schedulePreviewHoldRelease();
@@ -7449,6 +7616,7 @@ const BackgroundVideoPlayer = React.memo(function BackgroundVideoPlayer(props: {
   const endBehaviorRef = useRef<VideoEndBehavior>("loop");
   const configuredVolumeRef = useRef<number>(1.0);
   const configuredMutedRef = useRef<boolean>(true);
+  const configuredPlaybackRateRef = useRef<number>(1.0);
   const activeVideoMetaRef = useRef<{ mediaId: string | null; videoName: string }>({
     mediaId: null,
     videoName: "",
@@ -7628,6 +7796,15 @@ const BackgroundVideoPlayer = React.memo(function BackgroundVideoPlayer(props: {
           endBehaviorRef.current = endMode;
           configuredVolumeRef.current = targetVol;
           configuredMutedRef.current = requestedMuted;
+          if (
+            typeof payload.playback_rate === "number" &&
+            Number.isFinite(payload.playback_rate)
+          ) {
+            const nextRate = Math.max(0.25, Math.min(3.0, payload.playback_rate));
+            configuredPlaybackRateRef.current = nextRate;
+            video.defaultPlaybackRate = nextRate;
+            video.playbackRate = nextRate;
+          }
           video.loop = endMode === "loop";
           setVideoLoopEnabled(endMode === "loop");
           video.volume = targetVol;
@@ -7767,11 +7944,21 @@ const BackgroundVideoPlayer = React.memo(function BackgroundVideoPlayer(props: {
       setVideoLoopEnabled(endMode === "loop");
       revokePreviousLocalBlob();
       localBlobUrlRef.current = freshBlobUrl;
+      const targetRate =
+        typeof payload.playback_rate === "number" &&
+        Number.isFinite(payload.playback_rate)
+          ? Math.max(0.25, Math.min(3.0, payload.playback_rate))
+          : role === "foreground"
+            ? 1.0
+            : configuredPlaybackRateRef.current;
+      configuredPlaybackRateRef.current = targetRate;
       video.loop = endMode === "loop";
       video.volume = targetVol;
       video.muted = effectiveMuted;
+      video.defaultPlaybackRate = targetRate;
       video.src = resolvedUrl;
       video.load();
+      video.playbackRate = targetRate;
       if (role === "foreground") {
         try {
           video.currentTime = 0;
@@ -7860,6 +8047,14 @@ const BackgroundVideoPlayer = React.memo(function BackgroundVideoPlayer(props: {
             vid.loop = cmd.mode === "loop";
             setVideoLoopEnabled(cmd.mode === "loop");
             if (cmd.mode !== "black") setIsBlackoutEnded(false);
+          }
+          break;
+        case "set_playback_rate":
+          if (typeof cmd.value === "number" && Number.isFinite(cmd.value)) {
+            const nextRate = Math.max(0.25, Math.min(3.0, cmd.value));
+            configuredPlaybackRateRef.current = nextRate;
+            vid.defaultPlaybackRate = nextRate;
+            vid.playbackRate = nextRate;
           }
           break;
         default:
@@ -7957,16 +8152,29 @@ const BackgroundVideoPlayer = React.memo(function BackgroundVideoPlayer(props: {
         disableRemotePlayback
         preload="auto"
         onLoadedMetadata={() => {
+          const vid = videoRef.current;
+          if (vid) {
+            vid.defaultPlaybackRate = configuredPlaybackRateRef.current;
+            vid.playbackRate = configuredPlaybackRateRef.current;
+          }
           reportCurrentVideoHealth("PLAYING", null);
           emitVideoProgress(true, false);
         }}
         onLoadedData={() => {
+          const vid = videoRef.current;
+          if (vid) {
+            vid.playbackRate = configuredPlaybackRateRef.current;
+          }
           setIsVideoFrameReady(true);
           setActivePresetTheme(null);
           setActiveImageUrl(null);
           scheduleBackdropHoldRelease();
         }}
         onPlaying={() => {
+          const vid = videoRef.current;
+          if (vid) {
+            vid.playbackRate = configuredPlaybackRateRef.current;
+          }
           setIsVideoFrameReady(true);
           setIsBlackoutEnded(false);
           setActivePresetTheme(null);
@@ -8834,12 +9042,32 @@ function MainOperatorConsole({
     loadStageOverlayState()
   );
   const [countdownMinutesInput, setCountdownMinutesInput] = useState<number>(5);
+  const [countdownModeTab, setCountdownModeTab] = useState<"clock" | "duration">(
+    "clock"
+  );
+  const [countdownTargetClockInput, setCountdownTargetClockInput] =
+    useState<string>("11:00");
   const [countdownLabelInput, setCountdownLabelInput] = useState<string>(
     () => loadStageOverlayState().countdownLabel || "예배 시작 카운트다운"
   );
   const [noticeTextInput, setNoticeTextInput] = useState<string>(
     () => loadStageOverlayState().noticeText || ""
   );
+  const [noticeAutoClearSec, setNoticeAutoClearSec] = useState<number>(0);
+  const [logoTitleInput, setLogoTitleInput] = useState<string>(
+    () => loadStageOverlayState().logoTitle || "RADIANT CHURCH"
+  );
+  const [logoSubtitleInput, setLogoSubtitleInput] = useState<string>(
+    () =>
+      loadStageOverlayState().logoSubtitle ??
+      "예배와 말씀의 자리에 오신 여러분을 환영합니다"
+  );
+  const [isLogoMetaEditorOpen, setIsLogoMetaEditorOpen] =
+    useState<boolean>(false);
+  const [rightOperatorDockTab, setRightOperatorDockTab] = useState<
+    "timer" | "notice" | "quick" | "monitors"
+  >("timer");
+  const [reflowLiveSync, setReflowLiveSync] = useState<boolean>(false);
   const [overlayNowEpochMs, setOverlayNowEpochMs] = useState<number>(() =>
     Date.now()
   );
@@ -8867,6 +9095,13 @@ function MainOperatorConsole({
   const lastDeckDragEndMsRef = useRef<number>(0);
   const sidebarTeamsScrollRef = useRef<HTMLDivElement | null>(null);
   const proUnifiedScrollRef = useRef<HTMLDivElement | null>(null);
+  const [continuousTopDeckId, setContinuousTopDeckId] = useState<string | null>(
+    null
+  );
+  const continuousScrollRafRef = useRef<number | null>(null);
+  const [editInspectorTab, setEditInspectorTab] = useState<"text" | "media">(
+    "text"
+  );
   const reorderSlidesRef = useRef<
     (sourceId: number, targetId: number, dropPos: "before" | "after") => void
   >(() => {});
@@ -9243,6 +9478,20 @@ function MainOperatorConsole({
     useState<VideoEndBehavior>("loop");
   const [transportVolume, setTransportVolume] = useState<number>(1.0);
   const [transportMuted, setTransportMuted] = useState<boolean>(true);
+  const [videoPlaybackRate, setVideoPlaybackRate] = useState<number>(() => {
+    try {
+      const saved = Number(
+        localStorage.getItem("radiant_bg_video_playback_rate_v1")
+      );
+      if (Number.isFinite(saved) && saved >= 0.25 && saved <= 2.5) {
+        return saved;
+      }
+    } catch {
+      // Ignore
+    }
+    return 1.0;
+  });
+  const bgPreferredPlaybackRateRef = useRef<number>(videoPlaybackRate);
   const [videoProgress, setVideoProgress] = useState<{
     currentSec: number;
     durationSec: number;
@@ -9281,10 +9530,44 @@ function MainOperatorConsole({
   );
   const [isTypingFocus, setIsTypingFocus] = useState<boolean>(false);
 
-  // Quiet Top-Bar Auto-Update Notification & Dedicated Studio Update Tab States
-  const [activeMainTab, setActiveMainTab] = useState<"worship" | "update">(
-    "worship"
+  // Quiet Top-Bar Auto-Update Notification & Inline Center Workspace Mode States
+  const [activeMainTab, setActiveMainTab] = useState<
+    | "worship"
+    | "edit"
+    | "reflow"
+    | "conti"
+    | "praise"
+    | "bible"
+    | "plates"
+    | "update"
+  >("worship");
+  const activeMainTabRef = useRef(activeMainTab);
+  activeMainTabRef.current = activeMainTab;
+  const [editSelectedSlideId, setEditSelectedSlideId] = useState<number | null>(
+    null
   );
+  const [isTopMoreMenuOpen, setIsTopMoreMenuOpen] = useState<boolean>(false);
+  const topMoreMenuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!isTopMoreMenuOpen) return;
+    const handleOutsideMore = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (topMoreMenuRef.current?.contains(target)) return;
+      setIsTopMoreMenuOpen(false);
+    };
+    const handleMoreEsc = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setIsTopMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideMore);
+    document.addEventListener("keydown", handleMoreEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideMore);
+      document.removeEventListener("keydown", handleMoreEsc);
+    };
+  }, [isTopMoreMenuOpen]);
   const [appUpdateStatus, setAppUpdateStatus] = useState<AppUpdateStatus>({
     current_version: "0.1.0",
     github_repo: DEFAULT_GITHUB_UPDATE_REPO,
@@ -9315,11 +9598,25 @@ function MainOperatorConsole({
   isUpdatePopoverOpenRef.current = isUpdatePopoverOpen;
 
   const previewStageRef = useRef<HTMLDivElement | null>(null);
-  const previewStageWidth = useStageWidth(previewStageRef, 330);
+  const previewStageWidth = useStageWidth(previewStageRef, 330, activeMainTab);
   const editorPreviewStageRef = useRef<HTMLDivElement | null>(null);
-  const editorPreviewStageWidth = useStageWidth(editorPreviewStageRef, 360);
+  const editorPreviewStageWidth = useStageWidth(
+    editorPreviewStageRef,
+    360,
+    editorModalSlideId
+  );
+  const editCanvasPreviewRef = useRef<HTMLDivElement | null>(null);
+  const editCanvasStageWidth = useStageWidth(
+    editCanvasPreviewRef,
+    360,
+    `${activeMainTab}:${editSelectedSlideId ?? ""}`
+  );
   const plateStudioPreviewRef = useRef<HTMLDivElement | null>(null);
-  const plateStudioStageWidth = useStageWidth(plateStudioPreviewRef, 420);
+  const plateStudioStageWidth = useStageWidth(
+    plateStudioPreviewRef,
+    340,
+    `${activeMainTab}:${isPlateStudioOpen}`
+  );
 
   const decksRef = useRef<SlideDeck[]>(decks);
   decksRef.current = decks;
@@ -9376,6 +9673,7 @@ function MainOperatorConsole({
     activeEndBehavior,
     transportVolume,
     transportMuted,
+    videoPlaybackRate,
   });
   activeMediaStateRef.current = {
     activeMediaId,
@@ -9387,6 +9685,7 @@ function MainOperatorConsole({
     activeEndBehavior,
     transportVolume,
     transportMuted,
+    videoPlaybackRate,
   };
 
   const styleStateRef = useRef({
@@ -9645,6 +9944,34 @@ function MainOperatorConsole({
     };
   }, [stageOverlay.isCountdownActive, stageOverlay.countdownTargetEpochMs]);
 
+  useEffect(() => {
+    const clearAt = stageOverlay.noticeAutoClearEpochMs ?? null;
+    if (!stageOverlay.isNoticeActive || clearAt === null) {
+      return;
+    }
+    const waitMs = Math.max(50, clearAt - Date.now());
+    const timerId = window.setTimeout(() => {
+      const cur = loadStageOverlayState();
+      if (
+        cur.isNoticeActive &&
+        cur.noticeAutoClearEpochMs !== null &&
+        cur.noticeAutoClearEpochMs !== undefined &&
+        cur.noticeAutoClearEpochMs <= Date.now() + 80
+      ) {
+        const nextState: StageOverlayState = {
+          ...cur,
+          isNoticeActive: false,
+          noticeAutoClearEpochMs: null,
+        };
+        setStageOverlay(nextState);
+        saveStageOverlayState(nextState);
+      }
+    }, waitMs);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [stageOverlay.isNoticeActive, stageOverlay.noticeAutoClearEpochMs]);
+
   const handleStartCountdownTimer = (
     minutes: number,
     customLabel?: string
@@ -9665,6 +9992,63 @@ function MainOperatorConsole({
     saveStageOverlayState(nextState);
     showProjectToast(
       `[카운트다운 시작] '${label}' (${safeMins}분:00초) 송출 화면 상단에 표시됩니다.`
+    );
+  };
+
+  const handleStartTargetClockCountdown = (
+    clockHhMm: string,
+    customLabel?: string
+  ) => {
+    const match = (clockHhMm || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) {
+      showProjectToast("목표 시각을 HH:MM 형식(예: 11:00)으로 입력해 주세요.");
+      return;
+    }
+    const targetHour = Math.min(23, Math.max(0, Number(match[1])));
+    const targetMin = Math.min(59, Math.max(0, Number(match[2])));
+    const now = new Date();
+    const targetDate = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      targetHour,
+      targetMin,
+      0,
+      0
+    );
+    const diffMs = targetDate.getTime() - now.getTime();
+    if (diffMs <= 3000) {
+      showProjectToast(
+        `선택한 시각(${String(targetHour).padStart(2, "0")}:${String(
+          targetMin
+        ).padStart(2, "0")})이 이미 지났습니다. 현재 시각 이후로 지정해 주세요.`
+      );
+      return;
+    }
+    const label =
+      (customLabel !== undefined ? customLabel : countdownLabelInput).trim() ||
+      "예배 시작 카운트다운";
+    const nextState: StageOverlayState = {
+      ...loadStageOverlayState(),
+      countdownTargetEpochMs: targetDate.getTime(),
+      countdownLabel: label,
+      isCountdownActive: true,
+    };
+    setCountdownTargetClockInput(
+      `${String(targetHour).padStart(2, "0")}:${String(targetMin).padStart(
+        2,
+        "0"
+      )}`
+    );
+    setCountdownLabelInput(label);
+    setStageOverlay(nextState);
+    saveStageOverlayState(nextState);
+    showProjectToast(
+      `[정각 카운트다운] ${String(targetHour).padStart(2, "0")}:${String(
+        targetMin
+      ).padStart(2, "0")} 정각까지 남은 시간(${formatCountdownMmSs(
+        diffMs
+      )})을 실시간 송출합니다.`
     );
   };
 
@@ -9693,10 +10077,16 @@ function MainOperatorConsole({
       showProjectToast("송출할 긴급 공지 안내 문구를 먼저 입력해 주세요.");
       return;
     }
+    const isActivating = targetActive && textToUse.length > 0;
+    const autoClearEpoch =
+      isActivating && noticeAutoClearSec > 0
+        ? Date.now() + noticeAutoClearSec * 1000
+        : null;
     const nextState: StageOverlayState = {
       ...cur,
       noticeText: textToUse,
-      isNoticeActive: targetActive && textToUse.length > 0,
+      isNoticeActive: isActivating,
+      noticeAutoClearEpochMs: autoClearEpoch,
     };
     if (overrideText !== undefined) {
       setNoticeTextInput(overrideText);
@@ -9705,9 +10095,57 @@ function MainOperatorConsole({
     saveStageOverlayState(nextState);
     showProjectToast(
       nextState.isNoticeActive
-        ? `[긴급 공지 송출] '${textToUse}' 공지 배너가 송출 화면에 표시됩니다.`
+        ? `[긴급 공지 송출] '${textToUse}'${
+            noticeAutoClearSec > 0 ? ` (${noticeAutoClearSec}초 후 자동 해제)` : ""
+          }`
         : "[긴급 공지 해제] 공지 안내 배너가 숨겨졌습니다."
     );
+  };
+
+  const handleToggleLogoScreen = (forceState?: boolean) => {
+    const cur = loadStageOverlayState();
+    const nextLogoActive =
+      forceState !== undefined ? forceState : !Boolean(cur.isLogoScreenActive);
+    const titleClean = logoTitleInput.trim() || "RADIANT CHURCH";
+    const subClean = logoSubtitleInput.trim();
+    const nextState: StageOverlayState = {
+      ...cur,
+      isLogoScreenActive: nextLogoActive,
+      logoTitle: titleClean,
+      logoSubtitle: subClean,
+    };
+    if (nextLogoActive && !isTextClearedRef.current) {
+      isTextClearedRef.current = true;
+      setIsTextCleared(true);
+      const match = findSlideAcrossDecks(activeSlideIdRef.current);
+      const current = match?.slide || slidesRef.current[0];
+      if (current) {
+        dispatchSlideToOutput(current, { isLiveEdit: false, cleared: true });
+      }
+    }
+    setStageOverlay(nextState);
+    saveStageOverlayState(nextState);
+    showProjectToast(
+      nextLogoActive
+        ? `[F3 교회 로고 송출] '${titleClean}' 대기화면이 송출됩니다 (슬라이드 클릭 시 즉시 해제).`
+        : "[F3 교회 로고 해제] 교회 로고 대기화면이 해제되었습니다."
+    );
+  };
+
+  const handleSaveLogoScreenText = () => {
+    const cur = loadStageOverlayState();
+    const titleClean = logoTitleInput.trim() || "RADIANT CHURCH";
+    const subClean = logoSubtitleInput.trim();
+    const nextState: StageOverlayState = {
+      ...cur,
+      logoTitle: titleClean,
+      logoSubtitle: subClean,
+    };
+    setLogoTitleInput(titleClean);
+    setStageOverlay(nextState);
+    saveStageOverlayState(nextState);
+    setIsLogoMetaEditorOpen(false);
+    showProjectToast(`[로고 문구 저장] '${titleClean}' 대기화면 문구가 적용되었습니다.`);
   };
 
   const handleClearStageOverlays = () => {
@@ -9717,6 +10155,7 @@ function MainOperatorConsole({
       countdownTargetEpochMs: null,
       isCountdownActive: false,
       isNoticeActive: false,
+      noticeAutoClearEpochMs: null,
     };
     setStageOverlay(nextState);
     saveStageOverlayState(nextState);
@@ -10469,7 +10908,12 @@ function MainOperatorConsole({
       setPlateStudioSampleLyrics(ctxSlide.lyric_text);
     }
     setPlateStudioTab(initialTab);
-    setIsPlateStudioOpen(true);
+    if (isStandaloneEditorWindow) {
+      setIsPlateStudioOpen(true);
+    } else {
+      setIsPlateStudioOpen(false);
+      setActiveMainTab("plates");
+    }
   };
 
   const syncFullStateToOutput = () => {
@@ -10486,6 +10930,7 @@ function MainOperatorConsole({
         volume: m.transportVolume,
         muted: m.transportMuted,
         end_behavior: m.activeEndBehavior,
+        playback_rate: m.videoPlaybackRate,
       } satisfies VideoPayload,
     }).catch(() => {});
 
@@ -11227,6 +11672,7 @@ function MainOperatorConsole({
               volume: 1.0,
               muted: !initialIsFg,
               end_behavior: initEnd,
+              playback_rate: initialIsFg ? 1.0 : bgPreferredPlaybackRateRef.current,
             } satisfies VideoPayload,
           }).catch(() => {});
         }
@@ -12482,6 +12928,8 @@ function MainOperatorConsole({
     }
     const found = mediaBinRef.current.find((m) => m.id === mediaId);
     if (found) {
+      const nextRate =
+        role === "foreground" ? 1.0 : bgPreferredPlaybackRateRef.current;
       activeMediaStateRef.current = {
         activeMediaId: found.id,
         activeVideoName: found.name,
@@ -12492,6 +12940,7 @@ function MainOperatorConsole({
         activeEndBehavior: endMode,
         transportVolume: vol,
         transportMuted: isMuted,
+        videoPlaybackRate: nextRate,
       };
       setActiveMediaId(found.id);
       setActiveVideoName(found.name);
@@ -12503,6 +12952,7 @@ function MainOperatorConsole({
       setActiveEndBehavior(endMode);
       setTransportVolume(vol);
       setTransportMuted(isMuted);
+      setVideoPlaybackRate(nextRate);
       if (role === "foreground" || curState.activeMediaId !== found.id) {
         setVideoProgress({
           currentSec: 0,
@@ -12529,6 +12979,7 @@ function MainOperatorConsole({
           volume: vol,
           muted: isMuted,
           end_behavior: endMode,
+          playback_rate: nextRate,
         } satisfies VideoPayload,
       }).catch(() => {});
     }
@@ -12560,6 +13011,21 @@ function MainOperatorConsole({
         isEnded: false,
       }));
       setScrubPreviewSec(0);
+    } else if (action === "set_playback_rate" && typeof value === "number") {
+      const clampedRate = Math.max(0.25, Math.min(2.5, Number(value.toFixed(2))));
+      setVideoPlaybackRate(clampedRate);
+      activeMediaStateRef.current.videoPlaybackRate = clampedRate;
+      if (activeMediaStateRef.current.activePlaybackRole === "background") {
+        bgPreferredPlaybackRateRef.current = clampedRate;
+        try {
+          localStorage.setItem(
+            "radiant_bg_video_playback_rate_v1",
+            String(clampedRate)
+          );
+        } catch {
+          // Ignore
+        }
+      }
     } else if (action === "seek" && typeof value === "number") {
       setVideoProgress((prev) => ({
         ...prev,
@@ -12722,6 +13188,17 @@ function MainOperatorConsole({
     slide: SlideItem,
     parentDeck?: SlideDeck
   ) => {
+    // Automatically release Church Logo Standby overlay when any live worship slide/video is triggered
+    const curOv = loadStageOverlayState();
+    if (curOv.isLogoScreenActive) {
+      const releasedLogo: StageOverlayState = {
+        ...curOv,
+        isLogoScreenActive: false,
+      };
+      setStageOverlay(releasedLogo);
+      saveStageOverlayState(releasedLogo);
+    }
+
     const resolvedDeck =
       parentDeck || findSlideAcrossDecks(slide.id)?.deck || activeDeck;
     if (resolvedDeck && resolvedDeck.id !== activeDeckIdRef.current) {
@@ -12773,12 +13250,76 @@ function MainOperatorConsole({
   };
 
   const handleClearTextOnly = () => {
+    isTextClearedRef.current = true;
     setIsTextCleared(true);
     const match = findSlideAcrossDecks(activeSlideIdRef.current);
     const current = match?.slide || slidesRef.current[0];
     if (current) {
       dispatchSlideToOutput(current, { isLiveEdit: false, cleared: true });
     }
+  };
+
+  const handleToggleSlideLayerClear = () => {
+    if (!isTextClearedRef.current) {
+      handleClearTextOnly();
+      showProjectToast("[F1] 자막 레이어 숨김 (배경·오버레이 유지)");
+    } else {
+      const restoreMatch =
+        (activeSlideIdRef.current !== null
+          ? findSlideAcrossDecks(activeSlideIdRef.current)
+          : null) ||
+        (activeDeck.slides[0]
+          ? { deck: activeDeck, slide: activeDeck.slides[0] }
+          : null);
+      if (restoreMatch) {
+        activateSlideWithMediaCue(restoreMatch.slide, restoreMatch.deck);
+        showProjectToast("[F1] 선택된 슬라이드 자막 다시 송출");
+      }
+    }
+  };
+
+  const handleClearBackgroundOnly = () => {
+    activeMediaStateRef.current = {
+      activeMediaId: null,
+      activeVideoName: "없음 (배경 해제)",
+      activePresetClass: null,
+      activeMediaKind: null,
+      activeMediaUrl: null,
+      activePlaybackRole: "background",
+      activeEndBehavior: "loop",
+      transportVolume: activeMediaStateRef.current.transportVolume,
+      transportMuted: true,
+      videoPlaybackRate: activeMediaStateRef.current.videoPlaybackRate,
+    };
+    setActiveMediaId(null);
+    setActiveVideoName("없음 (배경 해제)");
+    setActiveVideoDuration(null);
+    setActivePresetClass(null);
+    setActiveMediaKind(null);
+    setActiveMediaUrl(null);
+    setActivePlaybackRole("background");
+    setTransportMuted(true);
+    setVideoProgress({
+      currentSec: 0,
+      durationSec: 0,
+      isPaused: false,
+      isEnded: false,
+    });
+    invoke("trigger_video", {
+      payload: {
+        video_url: null,
+        video_name: "없음 (배경 해제)",
+        is_cleared: true,
+        preset_theme: null,
+        media_kind: null,
+        media_id: null,
+        playback_role: "background",
+        volume: activeMediaStateRef.current.transportVolume,
+        muted: true,
+        end_behavior: "loop",
+      } satisfies VideoPayload,
+    }).catch(() => {});
+    showProjectToast("[배경 클리어] 자막·오버레이는 유지하고 배경 영상만 해제했습니다.");
   };
 
   const handleClearAll = () => {
@@ -12791,9 +13332,10 @@ function MainOperatorConsole({
       activeMediaKind: null,
       activeMediaUrl: null,
       activePlaybackRole: "background",
-      activeEndBehavior: "loop",
       transportVolume: activeMediaStateRef.current.transportVolume,
       transportMuted: true,
+      activeEndBehavior: "loop",
+      videoPlaybackRate: activeMediaStateRef.current.videoPlaybackRate,
     };
     setIsTextCleared(true);
     setActiveSlideId(null);
@@ -12812,7 +13354,16 @@ function MainOperatorConsole({
       isEnded: false,
     });
     setAutoAdvanceSec(0);
-    handleClearStageOverlays();
+    const clearedOverlay: StageOverlayState = {
+      ...loadStageOverlayState(),
+      countdownTargetEpochMs: null,
+      isCountdownActive: false,
+      isNoticeActive: false,
+      noticeAutoClearEpochMs: null,
+      isLogoScreenActive: false,
+    };
+    setStageOverlay(clearedOverlay);
+    saveStageOverlayState(clearedOverlay);
     invoke("clear_all").catch(() => {});
   };
 
@@ -13045,23 +13596,27 @@ function MainOperatorConsole({
         return;
       }
 
-      // ProPresenter Layer Clear Function Keys: F1 (Clear Slide), F2 (Clear Overlay/Timer), F4 (Clear All)
+      // ProPresenter Layer Clear Function Keys: F1 (Clear/Restore Slide), F2 (Clear Overlay/Timer), F3 (Church Logo Standby), F4 (Clear All Blackout)
       if (e.key === "F1") {
         e.preventDefault();
-        handleClearTextOnly();
-        showProjectToast("[F1] 자막 레이어 숨김 (배경·오버레이 유지)");
+        handleToggleSlideLayerClear();
         return;
       }
       if (e.key === "F2") {
         e.preventDefault();
         handleClearStageOverlays();
-        showProjectToast("[F2] 카운트다운·긴급공지 오버레이 숨김");
+        showProjectToast("[F2] 카운트다운·긴급공지 오버레이 해제");
+        return;
+      }
+      if (e.key === "F3") {
+        e.preventDefault();
+        handleToggleLogoScreen();
         return;
       }
       if (e.key === "F4") {
         e.preventDefault();
         handleClearAll();
-        showProjectToast("[F4] 전체 레이어 초기화 (블랙아웃)");
+        showProjectToast("[F4] 전체 암전 (블랙아웃)");
         return;
       }
 
@@ -13094,6 +13649,10 @@ function MainOperatorConsole({
         activateSlideWithMediaCue(target.slide, target.deck);
       } else if (e.key === "Escape") {
         e.preventDefault();
+        if (activeMainTabRef.current !== "worship") {
+          setActiveMainTab("worship");
+          return;
+        }
         if (selectedSlideIdsRef.current.length > 1) {
           setSelectedSlideIds([]);
           return;
@@ -13138,12 +13697,35 @@ function MainOperatorConsole({
     ) {
       return;
     }
+    if (
+      activeMainTabRef.current === "reflow" ||
+      activeMainTabRef.current === "edit"
+    ) {
+      setActiveDeckId(deck.id);
+      if (deck.slides[0]) {
+        setEditSelectedSlideId(deck.slides[0].id);
+      }
+      setIsEditingDeckMeta(false);
+      return;
+    }
     setActiveMainTab("worship");
     setActiveDeckId(deck.id);
+    setContinuousTopDeckId(deck.id);
     if (focusSingle !== undefined) {
       setIsUnifiedFlowView(!focusSingle);
     }
     setIsEditingDeckMeta(false);
+    if (isUnifiedFlowViewRef.current && focusSingle !== true) {
+      window.requestAnimationFrame(() => {
+        const scroller = proUnifiedScrollRef.current;
+        const targetEl = scroller?.querySelector<HTMLElement>(
+          `[data-section-group-id="${deck.id}"]`
+        );
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
     if (deck.slides.length > 0) {
       activateSlideWithMediaCue(deck.slides[0], deck);
     }
@@ -13235,8 +13817,8 @@ function MainOperatorConsole({
     } catch {
       // Ignore
     }
-    // Open the first slide of the new section in the Dedicated OS Editor Window WITHOUT changing live broadcast or background!
-    openSlideEditorWindow(firstSlideId);
+    // Open the first slide of the new section directly in the clean Inline Edit Workspace WITHOUT disturbing live output!
+    openInlineEditWorkspace(firstSlideId, newId);
 
     window.setTimeout(() => {
       const el = document.querySelector(`[data-section-group-id="${newId}"]`);
@@ -13630,8 +14212,62 @@ function MainOperatorConsole({
   };
   closeSlideEditorRef.current = closeSlideEditorWindowUI;
 
+  const openInlineEditWorkspace = (
+    slideId?: number | null,
+    deckIdOverride?: string | null,
+    e?: React.MouseEvent
+  ) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    setContextMenuState(null);
+    setDeckContextMenuState(null);
+    setIsStyleDetailOpen(false);
+    setIsTopMoreMenuOpen(false);
+    setIsContiModalOpen(false);
+    setIsPraiseModalOpen(false);
+    setIsBibleModalOpen(false);
+    setIsPlateStudioOpen(false);
+
+    if (isStandaloneEditorWindow) {
+      if (slideId !== undefined && slideId !== null) {
+        setEditorModalSlideId(slideId);
+      }
+      return;
+    }
+
+    const matched =
+      slideId !== undefined && slideId !== null
+        ? findSlideAcrossDecks(slideId)
+        : null;
+    const resolvedDeck =
+      matched?.deck ||
+      (deckIdOverride
+        ? decksRef.current.find((d) => d.id === deckIdOverride) || null
+        : null) ||
+      activeDeck;
+
+    if (resolvedDeck.id !== activeDeckIdRef.current) {
+      setActiveDeckId(resolvedDeck.id);
+    }
+
+    const resolvedSlideId =
+      matched?.slide.id ??
+      (activeSlideIdRef.current !== null &&
+      resolvedDeck.slides.some((s) => s.id === activeSlideIdRef.current)
+        ? activeSlideIdRef.current
+        : resolvedDeck.slides[0]?.id ?? null);
+
+    setEditSelectedSlideId(resolvedSlideId);
+    if (resolvedSlideId !== null) {
+      setSelectedSlideIds([resolvedSlideId]);
+    }
+    setActiveMainTab("edit");
+  };
+
   const toggleEditMode = (slideId: number, e?: React.MouseEvent) => {
-    openSlideEditorWindow(slideId, e);
+    openInlineEditWorkspace(slideId, null, e);
   };
 
   const handleAddSingleSlide = (
@@ -13686,7 +14322,7 @@ function MainOperatorConsole({
       } catch {
         // Ignore
       }
-      openSlideEditorWindow(newId);
+      openInlineEditWorkspace(newId, targetId);
     }
   };
 
@@ -14294,9 +14930,9 @@ function MainOperatorConsole({
   }, []);
 
   useEffect(() => {
-    if (!isPraiseModalOpen) return;
+    if (!isPraiseModalOpen && activeMainTab !== "praise") return;
     ensurePraiseCatalogLoaded().catch(() => {});
-  }, [isPraiseModalOpen]);
+  }, [isPraiseModalOpen, activeMainTab]);
 
   useEffect(() => {
     setPraiseListScrollTop(0);
@@ -14307,7 +14943,7 @@ function MainOperatorConsole({
 
   // Automatic Debounced Online Lyrics Fallback while typing in Praise Studio (English/Hillsong/Rare CCM)
   useEffect(() => {
-    if (!isPraiseModalOpen) return;
+    if (!isPraiseModalOpen && activeMainTab !== "praise") return;
     if (praiseCategoryTab === "HYMN") return;
     const q = praiseSearchQuery.trim();
     if (q.length < 2) return;
@@ -14388,6 +15024,7 @@ function MainOperatorConsole({
     };
   }, [
     isPraiseModalOpen,
+    activeMainTab,
     praiseSearchQuery,
     praiseCategoryTab,
     praiseCatalogDb,
@@ -14396,7 +15033,8 @@ function MainOperatorConsole({
   ]);
 
   const openPraiseStudioModal = (initialQuery?: string) => {
-    setIsPraiseModalOpen(true);
+    setIsPraiseModalOpen(false);
+    setActiveMainTab("praise");
     ensurePraiseCatalogLoaded().catch(() => {});
     if (typeof initialQuery === "string" && initialQuery.trim().length > 0) {
       setPraiseSearchQuery(initialQuery.trim());
@@ -14774,6 +15412,9 @@ function MainOperatorConsole({
     }
 
     setIsPraiseModalOpen(false);
+    if (broadcastFirstSlide) {
+      setActiveMainTab("worship");
+    }
   };
 
   // ============================================================================
@@ -15024,7 +15665,8 @@ function MainOperatorConsole({
   const openWorshipNoteContiModal = async () => {
     setIsPraiseModalOpen(false);
     setContiBgMediaId(praiseSectionBgId || "preset-grace-cross");
-    setIsContiModalOpen(true);
+    setIsContiModalOpen(false);
+    setActiveMainTab("conti");
     setContiModeTab("cloud");
 
     const effectiveTeam = contiTeamCode.trim().toUpperCase() || "RADIANT-TEAM";
@@ -15387,6 +16029,8 @@ function MainOperatorConsole({
       }
     }, 60);
 
+    setIsContiModalOpen(false);
+    setActiveMainTab("worship");
     showProjectToast(
       `[콘티 슬라이드 생성] '${activeContiLabel}' 찬양 ${createdDecks.length}곡(총 ${totalCreatedSlides}장)이 예배 순서에 생성되었습니다.`
     );
@@ -15420,15 +16064,16 @@ function MainOperatorConsole({
   };
 
   useEffect(() => {
-    if (!isBibleModalOpen) return;
+    if (!isBibleModalOpen && activeMainTab !== "bible") return;
     ensureBibleDbLoaded(biblePrimaryVersion).catch(() => {});
     if (bibleParallelVersion !== "NONE") {
       ensureBibleDbLoaded(bibleParallelVersion).catch(() => {});
     }
-  }, [isBibleModalOpen, biblePrimaryVersion, bibleParallelVersion]);
+  }, [isBibleModalOpen, activeMainTab, biblePrimaryVersion, bibleParallelVersion]);
 
   const openBibleStudioModal = () => {
-    setIsBibleModalOpen(true);
+    setIsBibleModalOpen(false);
+    setActiveMainTab("bible");
     ensureBibleDbLoaded(biblePrimaryVersion).catch(() => {});
     if (bibleParallelVersion !== "NONE") {
       ensureBibleDbLoaded(bibleParallelVersion).catch(() => {});
@@ -15754,6 +16399,9 @@ function MainOperatorConsole({
     setBibleStagedPassages([]);
     setBibleSectionTitleInput("");
     setIsBibleModalOpen(false);
+    if (autoBroadcastFirst) {
+      setActiveMainTab("worship");
+    }
     showProjectToast(
       `[성경 말씀 추가 완료] ${passageSummaryTitle} (총 ${generatedSlides.length}장)`
     );
@@ -16135,6 +16783,8 @@ function MainOperatorConsole({
       activeEndBehavior: endMode,
       transportVolume: vol,
       transportMuted: isMuted,
+      videoPlaybackRate:
+        role === "foreground" ? 1.0 : bgPreferredPlaybackRateRef.current,
     };
 
     setActiveMediaId(item.id);
@@ -16193,6 +16843,11 @@ function MainOperatorConsole({
       // Ignore
     }
 
+    const nextRate =
+      role === "foreground" ? 1.0 : bgPreferredPlaybackRateRef.current;
+    setVideoPlaybackRate(nextRate);
+    activeMediaStateRef.current.videoPlaybackRate = nextRate;
+
     const payload: VideoPayload = {
       video_url: item.url,
       video_name: item.name,
@@ -16204,6 +16859,7 @@ function MainOperatorConsole({
       volume: vol,
       muted: isMuted,
       end_behavior: endMode,
+      playback_rate: nextRate,
     };
     invoke("trigger_video", { payload }).catch(() => {});
   };
@@ -17173,6 +17829,7 @@ function MainOperatorConsole({
                   mediaKind={edEffectiveBg?.mediaKind || "preset"}
                   mediaUrl={edEffectiveBg?.url || null}
                   presetClass={edEffectiveBg?.presetTheme || null}
+                  playbackRate={videoPlaybackRate}
                 />
                 {/* Top HUD Badge showing active background name */}
                 <div className="preview-top-hud-overlay">
@@ -17388,7 +18045,13 @@ function MainOperatorConsole({
     />
   );
 
-  const renderSubtitlePlateStudioModal = () => {
+  const renderSubtitlePlateStudioModal = (inlineMode: boolean = false) => {
+    const closePlateStudioView = () => {
+      setIsPlateStudioOpen(false);
+      if (inlineMode) {
+        setActiveMainTab("worship");
+      }
+    };
     const studioBgMedia =
       (activeMediaId
         ? mediaBin.find((m) => m.id === activeMediaId)
@@ -17639,38 +18302,56 @@ function MainOperatorConsole({
 
     return (
       <div
-        className="bible-studio-modal-overlay"
-        onClick={() => setIsPlateStudioOpen(false)}
+        className={
+          inlineMode
+            ? "left-column inline-studio-center-root"
+            : "bible-studio-modal-overlay"
+        }
+        onClick={inlineMode ? undefined : () => closePlateStudioView()}
       >
         <div
-          className="plate-studio-window"
-          style={{
-            transform: `translate3d(${editorWinPos.x}px, ${editorWinPos.y}px, 0)`,
-          }}
+          className={`plate-studio-window ${
+            inlineMode ? "is-inline-center-studio" : ""
+          }`}
+          style={
+            inlineMode
+              ? undefined
+              : {
+                  transform: `translate3d(${editorWinPos.x}px, ${editorWinPos.y}px, 0)`,
+                }
+          }
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Draggable Top Header */}
+          {/* Top Header */}
           <div
             className="slide-editor-window-header"
-            title="상단 바를 잡고 드래그하면 자막배경 스튜디오 창을 이동할 수 있습니다"
-            onMouseDown={(e) => {
-              const targetTag =
-                (e.target as HTMLElement)?.tagName?.toUpperCase() || "";
-              if (
-                targetTag === "BUTTON" ||
-                targetTag === "INPUT" ||
-                targetTag === "SELECT"
-              ) {
-                return;
-              }
-              e.preventDefault();
-              editorWinDragRef.current = {
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: editorWinPos.x,
-                origY: editorWinPos.y,
-              };
-            }}
+            title={
+              inlineMode
+                ? "방송급 로워써드 자막배경 스튜디오 (우측 실시간 송출 모니터 상시 확인 가능)"
+                : "상단 바를 잡고 드래그하면 자막배경 스튜디오 창을 이동할 수 있습니다"
+            }
+            onMouseDown={
+              inlineMode
+                ? undefined
+                : (e) => {
+                    const targetTag =
+                      (e.target as HTMLElement)?.tagName?.toUpperCase() || "";
+                    if (
+                      targetTag === "BUTTON" ||
+                      targetTag === "INPUT" ||
+                      targetTag === "SELECT"
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    editorWinDragRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      origX: editorWinPos.x,
+                      origY: editorWinPos.y,
+                    };
+                  }
+            }
           >
             <div
               style={{
@@ -17716,10 +18397,10 @@ function MainOperatorConsole({
               </button>
               <button
                 type="button"
-                className="btn-pill danger-subtle"
-                onClick={() => setIsPlateStudioOpen(false)}
+                className={inlineMode ? "btn-pill" : "btn-pill danger-subtle"}
+                onClick={() => closePlateStudioView()}
               >
-                닫기
+                {inlineMode ? "예배 송출로 돌아가기 (ESC)" : "닫기"}
               </button>
             </div>
           </div>
@@ -18062,7 +18743,7 @@ function MainOperatorConsole({
                   }}
                   onClick={() => {
                     applyStudioChoiceToScope("deck");
-                    setIsPlateStudioOpen(false);
+                    closePlateStudioView();
                   }}
                 >
                   현재 순서([{contextDeckObj.category}] {contextDeckObj.title})에 적용
@@ -18084,7 +18765,7 @@ function MainOperatorConsole({
                     }}
                     onClick={() => {
                       applyStudioChoiceToScope("global");
-                      setIsPlateStudioOpen(false);
+                      closePlateStudioView();
                     }}
                     title="모든 예배 순서의 기본 자막배경으로 일괄 지정합니다"
                   >
@@ -18100,7 +18781,7 @@ function MainOperatorConsole({
                     }}
                     onClick={() => {
                       applyStudioChoiceToScope("slide");
-                      setIsPlateStudioOpen(false);
+                      closePlateStudioView();
                     }}
                     title="현재 선택된 슬라이드에만 개별 자막배경을 적용합니다"
                   >
@@ -18829,7 +19510,13 @@ function MainOperatorConsole({
     );
   }
 
-  const renderBibleStudioModal = () => {
+  const renderBibleStudioModal = (inlineMode: boolean = false) => {
+    const closeBibleStudioView = () => {
+      setIsBibleModalOpen(false);
+      if (inlineMode) {
+        setActiveMainTab("worship");
+      }
+    };
     const primaryDb = bibleLoadedDbs[biblePrimaryVersion] || null;
     const parallelDb =
       bibleParallelVersion !== "NONE"
@@ -18944,38 +19631,56 @@ function MainOperatorConsole({
 
     return (
       <div
-        className="bible-studio-modal-overlay"
-        onClick={() => setIsBibleModalOpen(false)}
+        className={
+          inlineMode
+            ? "left-column inline-studio-center-root"
+            : "bible-studio-modal-overlay"
+        }
+        onClick={inlineMode ? undefined : () => closeBibleStudioView()}
       >
         <div
-          className="bible-studio-window"
-          style={{
-            transform: `translate3d(${editorWinPos.x}px, ${editorWinPos.y}px, 0)`,
-          }}
+          className={`bible-studio-window ${
+            inlineMode ? "is-inline-center-studio" : ""
+          }`}
+          style={
+            inlineMode
+              ? undefined
+              : {
+                  transform: `translate3d(${editorWinPos.x}px, ${editorWinPos.y}px, 0)`,
+                }
+          }
           onClick={(e) => e.stopPropagation()}
         >
           {/* Top Header */}
           <div
             className="slide-editor-window-header"
-            title="상단 바를 잡고 드래그하면 성경 말씀 스튜디오 창을 이동할 수 있습니다"
-            onMouseDown={(e) => {
-              const targetTag =
-                (e.target as HTMLElement)?.tagName?.toUpperCase() || "";
-              if (
-                targetTag === "BUTTON" ||
-                targetTag === "INPUT" ||
-                targetTag === "SELECT"
-              ) {
-                return;
-              }
-              e.preventDefault();
-              editorWinDragRef.current = {
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: editorWinPos.x,
-                origY: editorWinPos.y,
-              };
-            }}
+            title={
+              inlineMode
+                ? "성경 66권 말씀 스튜디오"
+                : "상단 바를 잡고 드래그하면 성경 말씀 스튜디오 창을 이동할 수 있습니다"
+            }
+            onMouseDown={
+              inlineMode
+                ? undefined
+                : (e) => {
+                    const targetTag =
+                      (e.target as HTMLElement)?.tagName?.toUpperCase() || "";
+                    if (
+                      targetTag === "BUTTON" ||
+                      targetTag === "INPUT" ||
+                      targetTag === "SELECT"
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    editorWinDragRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      origX: editorWinPos.x,
+                      origY: editorWinPos.y,
+                    };
+                  }
+            }
           >
             <div
               style={{
@@ -18983,17 +19688,21 @@ function MainOperatorConsole({
                 alignItems: "center",
                 gap: "8px",
                 minWidth: 0,
+                flex: 1,
               }}
             >
               <span className="pro-cat-badge cat-word">성경 말씀</span>
               <span
                 style={{
-                  fontSize: "12px",
-                  fontWeight: 600,
+                  fontSize: "13.5px",
+                  fontWeight: 700,
                   color: "var(--text-main)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
                 }}
               >
-                성경 66권 본문 검색 및 슬라이드 생성
+                성경 66권 빠른 탐색 및 슬라이드 생성
               </span>
               {bibleStatusToast && (
                 <span
@@ -19001,6 +19710,7 @@ function MainOperatorConsole({
                   style={{
                     color: "var(--accent-text)",
                     borderColor: "var(--accent-blue)",
+                    flexShrink: 0,
                   }}
                 >
                   {bibleStatusToast}
@@ -19008,767 +19718,657 @@ function MainOperatorConsole({
               )}
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                flexShrink: 0,
+                flexWrap: "wrap",
+              }}
+            >
+              <select
+                className="compact-select bible-pro-header-select"
+                value={biblePrimaryVersion}
+                onChange={(e) =>
+                  setBiblePrimaryVersion(e.target.value as BibleVersionCode)
+                }
+                title="주 성경 번역본 선택"
+              >
+                <option value="NKRV">주 역본: 개역개정 (NKRV)</option>
+                <option value="KRV">주 역본: 개역한글 (KRV)</option>
+                <option value="NIV">주 역본: 영어성경 (NIV)</option>
+              </select>
+
+              <select
+                className="compact-select bible-pro-header-select"
+                value={bibleParallelVersion}
+                onChange={(e) =>
+                  setBibleParallelVersion(e.target.value as BibleParallelCode)
+                }
+                title="병행 대조 번역본 선택"
+              >
+                <option value="NONE">병행: 단독 표시</option>
+                {biblePrimaryVersion !== "NIV" && (
+                  <option value="NIV">병행: + 영어 NIV</option>
+                )}
+                {biblePrimaryVersion !== "NKRV" && (
+                  <option value="NKRV">병행: + 개역개정</option>
+                )}
+                {biblePrimaryVersion !== "KRV" && (
+                  <option value="KRV">병행: + 개역한글</option>
+                )}
+              </select>
+
               <button
                 type="button"
                 className="btn-pill"
-                style={{ height: "24px", padding: "0 10px" }}
-                onClick={() => setIsBibleModalOpen(false)}
+                style={{ height: "30px", padding: "0 12px" }}
+                onClick={() => closeBibleStudioView()}
               >
-                닫기 (ESC)
+                {inlineMode ? "송출 화면으로 (ESC)" : "닫기 (ESC)"}
               </button>
             </div>
           </div>
 
-          {/* Body: 2-Column Workstation Layout */}
-          <div className="bible-studio-body">
-            {/* LEFT COLUMN: Translation, Quick Reference, Book/Chapter/Verse Selector & Chapter Verse List */}
-            <div className="bible-studio-left-col">
-              {/* 1. Translation & Parallel Version Bar */}
-              <div className="slide-editor-field-card">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "8px",
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{ color: "var(--text-main)", fontWeight: 600 }}
-                  >
-                    역본 및 병행 대조 설정
-                  </span>
-                  <span className="mono-tag">오프라인 66권 내장</span>
-                </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
-                    gap: "8px",
-                    minWidth: 0,
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "3px" }}
-                    >
-                      주 성경 번역본 (Primary):
-                    </span>
-                    <select
-                      className="compact-select"
-                      style={{ width: "100%", height: "26px" }}
-                      value={biblePrimaryVersion}
-                      onChange={(e) =>
-                        setBiblePrimaryVersion(
-                          e.target.value as BibleVersionCode
-                        )
-                      }
-                    >
-                      <option value="NKRV">개역개정 (NKRV · 한국교회 표준)</option>
-                      <option value="KRV">개역한글 (KRV · 전통 역본)</option>
-                      <option value="NIV">영어성경 (NIV · English)</option>
-                    </select>
-                  </div>
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "3px" }}
-                    >
-                      병행/대조 번역본 (Parallel):
-                    </span>
-                    <select
-                      className="compact-select"
-                      style={{ width: "100%", height: "26px" }}
-                      value={bibleParallelVersion}
-                      onChange={(e) =>
-                        setBibleParallelVersion(
-                          e.target.value as BibleParallelCode
-                        )
-                      }
-                    >
-                      <option value="NONE">단독 표시 (대조 역본 없음)</option>
-                      {biblePrimaryVersion !== "NIV" && (
-                        <option value="NIV">+ 영어 NIV 대조 (한영 병행)</option>
-                      )}
-                      {biblePrimaryVersion !== "NKRV" && (
-                        <option value="NKRV">+ 개역개정 (NKRV) 대조</option>
-                      )}
-                      {biblePrimaryVersion !== "KRV" && (
-                        <option value="KRV">+ 개역한글 (KRV) 대조</option>
-                      )}
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {/* 2. Natural-Language Quick Reference Input Bar */}
-              <div className="slide-editor-field-card">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                    minWidth: 0,
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{
-                      color: "var(--text-main)",
-                      fontWeight: 600,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    빠른 구절 입력 (예: 창 1:1-6, 요 3:16)
-                  </span>
-                  <span className="mono-tag" style={{ flexShrink: 0 }}>
-                    Enter: 구절 목록에 담기
-                  </span>
-                </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "minmax(0, 1fr) auto auto",
-                    gap: "6px",
-                    alignItems: "center",
-                    minWidth: 0,
-                  }}
-                >
-                  <input
-                    type="text"
-                    className="studio-input"
-                    style={{ height: "27px" }}
-                    placeholder="구간(1-6), 단일(16), 독립 절(예: 창 1:1,3,7 / 시 23:1,4,6) 모두 입력 가능"
-                    value={bibleModalRefInput}
-                    onChange={(e) => setBibleModalRefInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleParseAndStageModalRef();
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn-pill sage-accent"
-                    style={{ height: "27px", padding: "0 10px" }}
-                    onClick={() => handleParseAndStageModalRef()}
-                  >
-                    + 목록에 담기
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-pill primary-indigo"
-                    style={{ height: "27px", padding: "0 10px" }}
-                    onClick={() =>
-                      handleQuickBibleRefAdd(bibleModalRefInput, true, false)
-                    }
-                    title="입력한 구절로 즉시 새 [말씀] 섹션을 생성합니다"
-                  >
-                    즉시 섹션 생성
-                  </button>
-                </div>
-
-                {/* Quick Worship Scripture Presets */}
-                <div className="quick-tag-pills">
-                  <span
-                    className="mono-tag"
-                    style={{ marginRight: "2px", color: "var(--text-sub)" }}
-                  >
-                    자주 쓰는 말씀:
-                  </span>
-                  {quickPresetRefs.map((preset) => (
-                    <button
-                      key={preset.ref}
-                      type="button"
-                      className="quick-tag-btn"
-                      onClick={() => handleParseAndStageModalRef(preset.ref)}
-                      title={`클릭 시 '${preset.ref}' 구절을 목록에 담습니다`}
-                    >
-                      + {preset.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 3. Browse 66 Books vs Keyword Search across 31,102 Verses */}
-              <div
-                className="slide-editor-field-card"
-                style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
+          {/* Dedicated Quick Reference Input Strip */}
+          <div className="bible-pro-search-strip">
+            <div className="bible-pro-search-main">
+              <input
+                type="text"
+                className="studio-input bible-pro-ref-input"
+                placeholder="빠른 성경 구절 입력 (예: 요 3:16, 시 23:1-6, 창 1:1,3,7) 후 Enter..."
+                value={bibleModalRefInput}
+                onChange={(e) => setBibleModalRefInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleParseAndStageModalRef();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn-pill"
+                style={{ height: "34px", padding: "0 12px" }}
+                onClick={() => handleParseAndStageModalRef()}
               >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                    flexWrap: "wrap",
-                    minWidth: 0,
-                  }}
-                >
-                  <div className="segmented-group">
-                    <button
-                      type="button"
-                      className={`seg-btn ${
-                        bibleViewTab === "browse" ? "is-selected" : ""
-                      }`}
-                      onClick={() => setBibleViewTab("browse")}
-                    >
-                      성경 66권 장/절 선택
-                    </button>
-                    <button
-                      type="button"
-                      className={`seg-btn ${
-                        bibleViewTab === "keyword" ? "is-selected" : ""
-                      }`}
-                      onClick={() => setBibleViewTab("keyword")}
-                    >
-                      본문 단어 검색 (31,102절)
-                    </button>
-                  </div>
+                + 구절 담기
+              </button>
+              <button
+                type="button"
+                className="btn-pill is-neutral-active"
+                style={{ height: "34px", padding: "0 12px" }}
+                onClick={() =>
+                  handleQuickBibleRefAdd(bibleModalRefInput, true, false)
+                }
+                title="입력한 구절로 즉시 새 [말씀] 순서를 생성합니다"
+              >
+                바로 말씀 생성
+              </button>
+            </div>
 
-                  <div className="segmented-group">
-                    {(
-                      [
-                        { id: "ALL", label: "전체 66권" },
-                        { id: "OT", label: "구약 39권" },
-                        { id: "NT", label: "신약 27권" },
-                      ] as const
-                    ).map((tf) => (
+            <div className="bible-pro-preset-row">
+              <span className="pro-edit-field-label">자주 쓰는 구절</span>
+              {quickPresetRefs.map((preset) => (
+                <button
+                  key={preset.ref}
+                  type="button"
+                  className="pro-quick-tag-chip"
+                  onClick={() => handleParseAndStageModalRef(preset.ref)}
+                  title={`클릭 시 '${preset.ref}' 구절을 목록에 담습니다`}
+                >
+                  + {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Body: ProPresenter 7 Style 3-Column Bible Browser */}
+          <div className="bible-studio-body bible-pro-3col">
+            {/* COLUMN 1: Direct Clickable 66-Book & Chapter Navigator */}
+            <div className="bible-pro-nav-col">
+              <div className="segmented-group bible-pro-testament-seg">
+                {(
+                  [
+                    { id: "ALL", label: "전체 66" },
+                    { id: "OT", label: "구약 39" },
+                    { id: "NT", label: "신약 27" },
+                  ] as const
+                ).map((tf) => (
+                  <button
+                    key={tf.id}
+                    type="button"
+                    className={`seg-btn ${
+                      bibleTestamentFilter === tf.id ? "is-selected" : ""
+                    }`}
+                    onClick={() => {
+                      setBibleTestamentFilter(tf.id);
+                      if (tf.id === "OT" && bibleSelectedBookId > 39) {
+                        setBibleSelectedBookId(1);
+                        setBibleSelectedChapter(1);
+                        setBibleStartVerse(1);
+                        setBibleEndVerse(5);
+                        setBibleSelectedVerses([1, 2, 3, 4, 5]);
+                        setBibleCustomVersesInput("1-5");
+                      } else if (
+                        tf.id === "NT" &&
+                        bibleSelectedBookId < 40
+                      ) {
+                        setBibleSelectedBookId(40);
+                        setBibleSelectedChapter(1);
+                        setBibleStartVerse(1);
+                        setBibleEndVerse(5);
+                        setBibleSelectedVerses([1, 2, 3, 4, 5]);
+                        setBibleCustomVersesInput("1-5");
+                      }
+                    }}
+                  >
+                    {tf.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="bible-pro-nav-headers">
+                <span>성경 권 ({filteredBooks.length})</span>
+                <span>장 ({maxChapterCount})</span>
+              </div>
+
+              <div className="bible-pro-nav-split">
+                <div className="bible-pro-book-list">
+                  {filteredBooks.map((b) => {
+                    const isSelectedBook = b.id === bibleSelectedBookId;
+                    return (
                       <button
-                        key={tf.id}
+                        key={b.id}
                         type="button"
-                        className={`seg-btn ${
-                          bibleTestamentFilter === tf.id ? "is-selected" : ""
+                        className={`bible-pro-nav-btn ${
+                          isSelectedBook ? "is-selected" : ""
                         }`}
                         onClick={() => {
-                          setBibleTestamentFilter(tf.id);
-                          if (tf.id === "OT" && bibleSelectedBookId > 39) {
-                            setBibleSelectedBookId(1);
-                            setBibleSelectedChapter(1);
-                            setBibleStartVerse(1);
-                            setBibleEndVerse(5);
-                            setBibleSelectedVerses([1, 2, 3, 4, 5]);
-                            setBibleCustomVersesInput("1-5");
-                          } else if (
-                            tf.id === "NT" &&
-                            bibleSelectedBookId < 40
-                          ) {
-                            setBibleSelectedBookId(40);
-                            setBibleSelectedChapter(1);
-                            setBibleStartVerse(1);
-                            setBibleEndVerse(5);
-                            setBibleSelectedVerses([1, 2, 3, 4, 5]);
-                            setBibleCustomVersesInput("1-5");
-                          }
+                          setBibleSelectedBookId(b.id);
+                          setBibleSelectedChapter(1);
+                          setBibleStartVerse(1);
+                          const nextBookObj = primaryDb?.books.find(
+                            (bk) => bk.id === b.id
+                          );
+                          const vLen = nextBookObj?.chapters[0]?.length || 5;
+                          const endV = Math.min(5, vLen);
+                          setBibleEndVerse(endV);
+                          const rangeArr = Array.from(
+                            { length: endV },
+                            (_, i) => i + 1
+                          );
+                          setBibleSelectedVerses(rangeArr);
+                          setBibleCustomVersesInput(`1-${endV}`);
+                          setBibleViewTab("browse");
                         }}
                       >
-                        {tf.label}
+                        <span className="bible-pro-book-name">{b.koName}</span>
+                        <span className="bible-pro-book-abbr">{b.koAbbr}</span>
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
 
-                {bibleViewTab === "browse" ? (
-                  <>
-                    {/* Book / Chapter / Start Verse / End Verse Selector Row */}
-                    <div className="bible-selector-grid">
-                      <div>
-                        <span
-                          className="mono-tag"
-                          style={{ display: "block", marginBottom: "3px" }}
-                        >
-                          성경 권 ({filteredBooks.length}권):
-                        </span>
-                        <select
-                          className="compact-select"
-                          style={{ width: "100%", height: "26px", fontWeight: 700 }}
-                          value={bibleSelectedBookId}
-                          onChange={(e) => {
-                            const nextBookId = Number(e.target.value);
-                            setBibleSelectedBookId(nextBookId);
-                            setBibleSelectedChapter(1);
-                            setBibleStartVerse(1);
-                            const nextBookObj = primaryDb?.books.find(
-                              (b) => b.id === nextBookId
-                            );
-                            const vLen =
-                              nextBookObj?.chapters[0]?.length || 5;
-                            const endV = Math.min(5, vLen);
-                            setBibleEndVerse(endV);
-                            const rangeArr = Array.from(
-                              { length: endV },
-                              (_, i) => i + 1
-                            );
-                            setBibleSelectedVerses(rangeArr);
-                            setBibleCustomVersesInput(`1-${endV}`);
-                          }}
-                        >
-                          {filteredBooks.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              [{b.testament === "OT" ? "구약" : "신약"}]{" "}
-                              {b.koName} ({b.koAbbr} · {b.enAbbr})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <span
-                          className="mono-tag"
-                          style={{ display: "block", marginBottom: "3px" }}
-                        >
-                          장 (1~{maxChapterCount}):
-                        </span>
-                        <select
-                          className="compact-select"
-                          style={{ width: "100%", height: "26px" }}
-                          value={safeChapter}
-                          onChange={(e) => {
-                            const nextChap = Number(e.target.value);
-                            setBibleSelectedChapter(nextChap);
-                            setBibleStartVerse(1);
-                            const vLen =
-                              currentBookDb?.chapters[nextChap - 1]?.length ||
-                              5;
-                            const endV = Math.min(5, vLen);
-                            setBibleEndVerse(endV);
-                            const rangeArr = Array.from(
-                              { length: endV },
-                              (_, i) => i + 1
-                            );
-                            setBibleSelectedVerses(rangeArr);
-                            setBibleCustomVersesInput(`1-${endV}`);
-                          }}
-                        >
-                          {Array.from(
-                            { length: maxChapterCount },
-                            (_, idx) => idx + 1
-                          ).map((chNum) => (
-                            <option key={chNum} value={chNum}>
-                              {chNum}장
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <span
-                          className="mono-tag"
-                          style={{ display: "block", marginBottom: "3px" }}
-                        >
-                          시작 절 (1~{maxVerseCount}):
-                        </span>
-                        <select
-                          className="compact-select"
-                          style={{ width: "100%", height: "26px" }}
-                          value={safeStartV}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            const endV = Math.max(v, safeEndV);
-                            setBibleStartVerse(v);
-                            setBibleEndVerse(endV);
-                            const rangeArr = Array.from(
-                              { length: endV - v + 1 },
-                              (_, idx) => v + idx
-                            );
-                            setBibleSelectedVerses(rangeArr);
-                            setBibleCustomVersesInput(
-                              v === endV ? `${v}` : `${v}-${endV}`
-                            );
-                          }}
-                        >
-                          {Array.from(
-                            { length: maxVerseCount },
-                            (_, idx) => idx + 1
-                          ).map((vNum) => (
-                            <option key={vNum} value={vNum}>
-                              {vNum}절부터
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <span
-                          className="mono-tag"
-                          style={{ display: "block", marginBottom: "3px" }}
-                        >
-                          끝 절 ({safeStartV}~{maxVerseCount}):
-                        </span>
-                        <select
-                          className="compact-select"
-                          style={{ width: "100%", height: "26px" }}
-                          value={safeEndV}
-                          onChange={(e) => {
-                            const endV = Number(e.target.value);
-                            setBibleEndVerse(endV);
-                            const rangeArr = Array.from(
-                              { length: endV - safeStartV + 1 },
-                              (_, idx) => safeStartV + idx
-                            );
-                            setBibleSelectedVerses(rangeArr);
-                            setBibleCustomVersesInput(
-                              safeStartV === endV
-                                ? `${safeStartV}`
-                                : `${safeStartV}-${endV}`
-                            );
-                          }}
-                        >
-                          {Array.from(
-                            { length: maxVerseCount - safeStartV + 1 },
-                            (_, idx) => safeStartV + idx
-                          ).map((vNum) => (
-                            <option key={vNum} value={vNum}>
-                              {vNum}절까지
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    {/* Independent / Custom Verse Expression Input Row (e.g. 1, 3, 7 or 1-6) */}
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "auto minmax(0, 1fr) auto auto",
-                        gap: "6px",
-                        alignItems: "center",
-                        minWidth: 0,
-                      }}
-                    >
-                      <span
-                        className="mono-tag"
-                        style={{ color: "var(--text-main)", fontWeight: 600 }}
-                      >
-                        독립/구간 절 지정:
-                      </span>
-                      <input
-                        type="text"
-                        className="studio-input"
-                        style={{ height: "25px" }}
-                        placeholder="예: 1, 3, 7 또는 1-6, 9 (쉼표로 절 자유 지정)"
-                        value={bibleCustomVersesInput}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          setBibleCustomVersesInput(raw);
-                          const parsed = parseVerseNumbersExpression(
-                            raw,
-                            maxVerseCount
-                          );
-                          if (parsed.length > 0) {
-                            setBibleSelectedVerses(parsed);
-                            setBibleStartVerse(parsed[0]);
-                            setBibleEndVerse(parsed[parsed.length - 1]);
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            handleStageCurrentBibleSelector();
-                          }
-                        }}
-                      />
+                <div className="bible-pro-chapter-list">
+                  {Array.from(
+                    { length: maxChapterCount },
+                    (_, idx) => idx + 1
+                  ).map((chNum) => {
+                    const isSelectedChap = chNum === safeChapter;
+                    return (
                       <button
+                        key={chNum}
                         type="button"
-                        className="mini-slot-btn"
+                        className={`bible-pro-nav-btn is-chapter ${
+                          isSelectedChap ? "is-selected" : ""
+                        }`}
                         onClick={() => {
-                          setBibleSelectedVerses([]);
-                          setBibleCustomVersesInput("");
+                          setBibleSelectedChapter(chNum);
+                          setBibleStartVerse(1);
+                          const vLen =
+                            currentBookDb?.chapters[chNum - 1]?.length || 5;
+                          const endV = Math.min(5, vLen);
+                          setBibleEndVerse(endV);
+                          const rangeArr = Array.from(
+                            { length: endV },
+                            (_, i) => i + 1
+                          );
+                          setBibleSelectedVerses(rangeArr);
+                          setBibleCustomVersesInput(`1-${endV}`);
+                          setBibleViewTab("browse");
                         }}
-                        title="현재 절 선택을 비우고 아래 본문에서 원하는 절(예: 1절, 3절, 7절)만 클릭하여 골라 담을 수 있습니다"
                       >
-                        절 선택 비우기
+                        {chNum}장
                       </button>
-                      <button
-                        type="button"
-                        className="mini-slot-btn"
-                        onClick={handleStageEntireChapter}
-                        title="이 장의 처음부터 끝 절까지 전체를 목록에 담습니다"
-                      >
-                        장 전체 담기 ({maxVerseCount}절)
-                      </button>
-                    </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
 
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: "6px",
-                        minWidth: 0,
+            {/* COLUMN 2: High-Readability Chapter Verses & 31,102-Verse Keyword Search */}
+            <div className="bible-pro-verses-col">
+              <div className="bible-pro-verses-toolbar">
+                <div className="segmented-group">
+                  <button
+                    type="button"
+                    className={`seg-btn ${
+                      bibleViewTab === "browse" ? "is-selected" : ""
+                    }`}
+                    onClick={() => setBibleViewTab("browse")}
+                  >
+                    {currentBookMeta.koName} {safeChapter}장 본문
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${
+                      bibleViewTab === "keyword" ? "is-selected" : ""
+                    }`}
+                    onClick={() => setBibleViewTab("keyword")}
+                  >
+                    단어 검색 (31,102절)
+                  </button>
+                </div>
+
+                {bibleViewTab === "browse" && (
+                  <div className="bible-pro-range-actions">
+                    <input
+                      type="text"
+                      className="studio-input bible-pro-verse-expr-input"
+                      placeholder="절 지정 (1-5, 8)"
+                      value={bibleCustomVersesInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setBibleCustomVersesInput(raw);
+                        const parsed = parseVerseNumbersExpression(
+                          raw,
+                          maxVerseCount
+                        );
+                        if (parsed.length > 0) {
+                          setBibleSelectedVerses(parsed);
+                          setBibleStartVerse(parsed[0]);
+                          setBibleEndVerse(parsed[parsed.length - 1]);
+                        }
                       }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleStageCurrentBibleSelector();
+                        }
+                      }}
+                      title="예: 1, 3, 7 또는 1-6, 9 입력 후 Enter"
+                    />
+                    <button
+                      type="button"
+                      className="mini-slot-btn"
+                      onClick={() => {
+                        setBibleSelectedVerses([]);
+                        setBibleCustomVersesInput("");
+                      }}
+                      title="선택된 절 초기화"
                     >
-                      <span
-                        className="mono-tag"
-                        style={{
-                          color: "var(--text-sub)",
-                          minWidth: 0,
-                          flex: 1,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        현재 선택 절:{" "}
-                        <strong style={{ color: "var(--text-main)" }}>
-                          {currentBookMeta.koName} {safeChapter}:
-                          {formatVerseNumbersCompact(activeValidVerses)} (총{" "}
-                          {activeValidVerses.length}절)
-                        </strong>{" "}
-                        · 절 클릭: 개별 선택 · Shift+클릭: 구간 선택
-                      </span>
-                      <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
-                        <button
-                          type="button"
-                          className="mini-slot-btn primary"
-                          onClick={handleStageCurrentBibleSelector}
-                        >
-                          + 선택 구절 담기 ({activeValidVerses.length}절)
-                        </button>
-                      </div>
-                    </div>
+                      비우기
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-slot-btn"
+                      onClick={handleStageEntireChapter}
+                      title="이 장 전체 절을 목록에 담습니다"
+                    >
+                      전체 {maxVerseCount}절
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-slot-btn primary"
+                      onClick={handleStageCurrentBibleSelector}
+                    >
+                      + 선택 {activeValidVerses.length}절 담기
+                    </button>
+                  </div>
+                )}
+              </div>
 
-                    {/* Interactive Chapter Verses List */}
-                    <div className="bible-verse-list">
-                      {currentChapterVerses.map((vText, vIdx) => {
-                        const vNum = vIdx + 1;
-                        const isInRange = activeValidVerses.includes(vNum);
-                        const parallelTxt = parallelChapterVerses[vIdx] || null;
-                        return (
-                          <div
-                            key={vNum}
-                            className={`bible-verse-row ${
-                              isInRange ? "is-in-range" : ""
-                            }`}
-                            onClick={(e) => {
-                              if (e.shiftKey) {
-                                const anchor =
-                                  activeValidVerses.length > 0
-                                    ? activeValidVerses[activeValidVerses.length - 1]
-                                    : safeStartV;
-                                const minV = Math.min(anchor, vNum);
-                                const maxV = Math.max(anchor, vNum);
-                                const merged = new Set(bibleSelectedVerses);
-                                for (let k = minV; k <= maxV; k++) {
-                                  merged.add(k);
-                                }
-                                const nextList = Array.from(merged).sort(
-                                  (a, b) => a - b
-                                );
-                                setBibleSelectedVerses(nextList);
-                                setBibleStartVerse(nextList[0]);
-                                setBibleEndVerse(nextList[nextList.length - 1]);
-                                setBibleCustomVersesInput(
-                                  formatVerseNumbersCompact(nextList)
-                                );
-                              } else {
-                                const exists = bibleSelectedVerses.includes(vNum);
-                                const nextList = exists
-                                  ? bibleSelectedVerses.filter((x) => x !== vNum)
-                                  : [...bibleSelectedVerses, vNum].sort(
-                                      (a, b) => a - b
-                                    );
-                                setBibleSelectedVerses(nextList);
-                                if (nextList.length > 0) {
-                                  setBibleStartVerse(nextList[0]);
-                                  setBibleEndVerse(
-                                    nextList[nextList.length - 1]
+              {bibleViewTab === "browse" ? (
+                <>
+                  <div className="bible-pro-selection-subbar">
+                    <span>
+                      현재 선택:{" "}
+                      <strong>
+                        {currentBookMeta.koName} {safeChapter}:
+                        {formatVerseNumbersCompact(activeValidVerses)} (
+                        {activeValidVerses.length}절)
+                      </strong>
+                    </span>
+                    <span>클릭: 개별 선택 · Shift+클릭: 구간 · 더블클릭: 담기</span>
+                  </div>
+
+                  <div className="bible-verse-list">
+                    {currentChapterVerses.map((vText, vIdx) => {
+                      const vNum = vIdx + 1;
+                      const isInRange = activeValidVerses.includes(vNum);
+                      const parallelTxt = parallelChapterVerses[vIdx] || null;
+                      return (
+                        <div
+                          key={vNum}
+                          className={`bible-verse-row is-pro-readable ${
+                            isInRange ? "is-in-range" : ""
+                          }`}
+                          onClick={(e) => {
+                            if (e.shiftKey) {
+                              const anchor =
+                                activeValidVerses.length > 0
+                                  ? activeValidVerses[
+                                      activeValidVerses.length - 1
+                                    ]
+                                  : safeStartV;
+                              const minV = Math.min(anchor, vNum);
+                              const maxV = Math.max(anchor, vNum);
+                              const merged = new Set(bibleSelectedVerses);
+                              for (let k = minV; k <= maxV; k++) {
+                                merged.add(k);
+                              }
+                              const nextList = Array.from(merged).sort(
+                                (a, b) => a - b
+                              );
+                              setBibleSelectedVerses(nextList);
+                              setBibleStartVerse(nextList[0]);
+                              setBibleEndVerse(nextList[nextList.length - 1]);
+                              setBibleCustomVersesInput(
+                                formatVerseNumbersCompact(nextList)
+                              );
+                            } else {
+                              const exists =
+                                bibleSelectedVerses.includes(vNum);
+                              const nextList = exists
+                                ? bibleSelectedVerses.filter((x) => x !== vNum)
+                                : [...bibleSelectedVerses, vNum].sort(
+                                    (a, b) => a - b
                                   );
-                                }
-                                setBibleCustomVersesInput(
-                                  nextList.length > 0
-                                    ? formatVerseNumbersCompact(nextList)
-                                    : ""
+                              setBibleSelectedVerses(nextList);
+                              if (nextList.length > 0) {
+                                setBibleStartVerse(nextList[0]);
+                                setBibleEndVerse(
+                                  nextList[nextList.length - 1]
                                 );
                               }
-                            }}
-                            onDoubleClick={() =>
+                              setBibleCustomVersesInput(
+                                nextList.length > 0
+                                  ? formatVerseNumbersCompact(nextList)
+                                  : ""
+                              );
+                            }
+                          }}
+                          onDoubleClick={() =>
+                            handleStageSingleVerse(
+                              bibleSelectedBookId,
+                              safeChapter,
+                              vNum
+                            )
+                          }
+                          title="클릭: 개별 절 선택/해제 · Shift+클릭: 구간 추가 · 더블클릭: 이 절만 즉시 담기"
+                        >
+                          <div className="bible-verse-row-left">
+                            <span className="pro-seq-badge">{vNum}절</span>
+                            <div className="bible-verse-text-col">
+                              <div className="bible-verse-primary-text">
+                                {vText}
+                              </div>
+                              {parallelTxt && (
+                                <div className="bible-verse-parallel-text">
+                                  {parallelTxt}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="mini-slot-btn"
+                            style={{ flexShrink: 0 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
                               handleStageSingleVerse(
                                 bibleSelectedBookId,
                                 safeChapter,
                                 vNum
+                              );
+                            }}
+                          >
+                            + 담기
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="bible-pro-keyword-bar">
+                    <input
+                      type="text"
+                      className="studio-input"
+                      style={{ height: "34px", fontSize: "13.5px" }}
+                      placeholder="성경 본문 단어 검색 (예: 사랑, 은혜, 목자, 평안, 믿음, 빛)..."
+                      value={bibleKeywordQuery}
+                      onChange={(e) => setBibleKeywordQuery(e.target.value)}
+                      autoFocus
+                    />
+                    <span className="pro-line-count-pill">
+                      결과 {keywordMatches.length}
+                      {keywordMatches.length >= 150 ? "+" : ""}건
+                    </span>
+                  </div>
+
+                  <div className="bible-verse-list">
+                    {kwTrimmed.length === 0 ? (
+                      <div className="bible-empty-hint">
+                        검색어를 입력하면 성경 66권(31,102절) 전체에서 일치하는 말씀 구절을 즉시 찾아줍니다.
+                      </div>
+                    ) : keywordMatches.length === 0 ? (
+                      <div className="bible-empty-hint">
+                        &ldquo;{bibleKeywordQuery}&rdquo; 단어가 포함된 성경 구절이 없습니다.
+                      </div>
+                    ) : (
+                      keywordMatches.map((m, idx) => {
+                        const bMeta =
+                          BIBLE_BOOKS_META.find((b) => b.id === m.bookId) ||
+                          BIBLE_BOOKS_META[0];
+                        return (
+                          <div
+                            key={`${m.bookId}-${m.chapter}-${m.verse}-${idx}`}
+                            className="bible-verse-row is-pro-readable"
+                            onClick={() => {
+                              setBibleSelectedBookId(m.bookId);
+                              setBibleSelectedChapter(m.chapter);
+                              setBibleStartVerse(m.verse);
+                              setBibleEndVerse(m.verse);
+                              setBibleSelectedVerses([m.verse]);
+                              setBibleCustomVersesInput(String(m.verse));
+                            }}
+                            onDoubleClick={() =>
+                              handleStageSingleVerse(
+                                m.bookId,
+                                m.chapter,
+                                m.verse
                               )
                             }
-                            title="클릭: 이 절 개별 선택/해제 (1, 3, 7 독립 선택) · Shift+클릭: 구간 추가 · 더블클릭: 이 절만 즉시 담기"
                           >
                             <div className="bible-verse-row-left">
-                              <span className="slide-seq-pill">{vNum}절</span>
+                              <span
+                                className="pro-seq-badge"
+                                style={{ minWidth: "74px", justifyContent: "center" }}
+                              >
+                                {bMeta.koAbbr} {m.chapter}:{m.verse}
+                              </span>
                               <div className="bible-verse-text-col">
                                 <div className="bible-verse-primary-text">
-                                  {vText}
+                                  {m.text}
                                 </div>
-                                {parallelTxt && (
-                                  <div className="bible-verse-parallel-text">
-                                    {parallelTxt}
-                                  </div>
-                                )}
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              className="mini-slot-btn"
-                              style={{ flexShrink: 0 }}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleStageSingleVerse(
-                                  bibleSelectedBookId,
-                                  safeChapter,
-                                  vNum
-                                );
+                            <div
+                              style={{
+                                display: "flex",
+                                gap: "4px",
+                                flexShrink: 0,
                               }}
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              + 담기
-                            </button>
+                              <button
+                                type="button"
+                                className="mini-slot-btn"
+                                onClick={() => {
+                                  setBibleSelectedBookId(m.bookId);
+                                  setBibleSelectedChapter(m.chapter);
+                                  setBibleStartVerse(m.verse);
+                                  setBibleEndVerse(m.verse);
+                                  setBibleSelectedVerses([m.verse]);
+                                  setBibleCustomVersesInput(String(m.verse));
+                                  setBibleViewTab("browse");
+                                }}
+                              >
+                                장 열기
+                              </button>
+                              <button
+                                type="button"
+                                className="mini-slot-btn primary"
+                                onClick={() =>
+                                  handleStageSingleVerse(
+                                    m.bookId,
+                                    m.chapter,
+                                    m.verse
+                                  )
+                                }
+                              >
+                                + 담기
+                              </button>
+                            </div>
                           </div>
                         );
-                      })}
-                    </div>
-                  </>
-                ) : (
-                  /* Keyword Search View */
-                  <>
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "1fr auto",
-                        gap: "6px",
-                        alignItems: "center",
-                      }}
-                    >
-                      <input
-                        type="text"
-                        className="studio-input"
-                        style={{ height: "28px" }}
-                        placeholder="찾을 성경 단어 입력 (예: 사랑, 은혜, 목자, 평안, 믿음, 소망, 빛)"
-                        value={bibleKeywordQuery}
-                        onChange={(e) => setBibleKeywordQuery(e.target.value)}
-                      />
-                      <span className="live-dot-badge">
-                        검색 결과 {keywordMatches.length}
-                        {keywordMatches.length >= 150 ? "+" : ""}건
-                      </span>
-                    </div>
-
-                    <div className="bible-verse-list">
-                      {kwTrimmed.length === 0 ? (
-                        <div className="bible-empty-hint">
-                          검색어를 입력하면 성경 66권(31,102절) 전체에서 일치하는 말씀 구절을 즉시 찾아줍니다.
-                        </div>
-                      ) : keywordMatches.length === 0 ? (
-                        <div className="bible-empty-hint">
-                          &ldquo;{bibleKeywordQuery}&rdquo; 단어가 포함된 성경 구절이 없습니다.
-                        </div>
-                      ) : (
-                        keywordMatches.map((m, idx) => {
-                          const bMeta =
-                            BIBLE_BOOKS_META.find((b) => b.id === m.bookId) ||
-                            BIBLE_BOOKS_META[0];
-                          return (
-                            <div
-                              key={`${m.bookId}-${m.chapter}-${m.verse}-${idx}`}
-                              className="bible-verse-row"
-                              onClick={() => {
-                                setBibleSelectedBookId(m.bookId);
-                                setBibleSelectedChapter(m.chapter);
-                                setBibleStartVerse(m.verse);
-                                setBibleEndVerse(m.verse);
-                                setBibleSelectedVerses([m.verse]);
-                                setBibleCustomVersesInput(String(m.verse));
-                              }}
-                              onDoubleClick={() =>
-                                handleStageSingleVerse(
-                                  m.bookId,
-                                  m.chapter,
-                                  m.verse
-                                )
-                              }
-                            >
-                              <div className="bible-verse-row-left">
-                                <span
-                                  className="slide-seq-pill"
-                                  style={{ minWidth: "68px" }}
-                                >
-                                  {bMeta.koAbbr} {m.chapter}:{m.verse}
-                                </span>
-                                <div className="bible-verse-text-col">
-                                  <div className="bible-verse-primary-text">
-                                    {m.text}
-                                  </div>
-                                </div>
-                              </div>
-                              <div
-                                style={{
-                                  display: "flex",
-                                  gap: "4px",
-                                  flexShrink: 0,
-                                }}
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <button
-                                  type="button"
-                                  className="mini-slot-btn"
-                                  onClick={() => {
-                                    setBibleSelectedBookId(m.bookId);
-                                    setBibleSelectedChapter(m.chapter);
-                                    setBibleStartVerse(m.verse);
-                                    setBibleEndVerse(m.verse);
-                                    setBibleSelectedVerses([m.verse]);
-                                    setBibleCustomVersesInput(String(m.verse));
-                                    setBibleViewTab("browse");
-                                  }}
-                                >
-                                  장 열기
-                                </button>
-                                <button
-                                  type="button"
-                                  className="mini-slot-btn primary"
-                                  onClick={() =>
-                                    handleStageSingleVerse(
-                                      m.bookId,
-                                      m.chapter,
-                                      m.verse
-                                    )
-                                  }
-                                >
-                                  + 담기
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
+                      })
+                    )}
+                  </div>
+                </>
+              )}
             </div>
 
-            {/* RIGHT COLUMN: Staged Passages Queue, Slide Split & Format Options, and Generated Slides Preview */}
-            <div className="bible-studio-right-col">
-              {/* 1. Staged Passages List */}
-              <div className="slide-editor-field-card">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{ color: "var(--text-main)", fontWeight: 600 }}
-                  >
-                    선택된 말씀 구절 목록 ({bibleStagedPassages.length}건)
+            {/* COLUMN 3: Compact Format Settings, Staged Passages & Live Slide Preview */}
+            <div className="bible-pro-preview-col">
+              {/* Compact 2-Column Slide Format Inspector */}
+              <div className="slide-editor-field-card bible-pro-format-card">
+                <div className="pro-inspector-sec-head">
+                  <span className="pro-inspector-sec-title">
+                    슬라이드 표기 및 배경 설정
                   </span>
-                  {bibleStagedPassages.length > 0 && (
+                </div>
+
+                <div className="bible-pro-format-grid">
+                  <div className="bible-pro-format-item">
+                    <span className="bible-pro-format-label">슬라이드당 절</span>
+                    <select
+                      className="compact-select"
+                      value={bibleVersesPerSlide}
+                      onChange={(e) =>
+                        setBibleVersesPerSlide(Number(e.target.value))
+                      }
+                    >
+                      <option value={1}>1절씩 (권장)</option>
+                      <option value={2}>2절씩 묶음</option>
+                      <option value={3}>3절씩 묶음</option>
+                      <option value={4}>4절씩 묶음</option>
+                    </select>
+                  </div>
+
+                  <div className="bible-pro-format-item">
+                    <span className="bible-pro-format-label">절 번호 표기</span>
+                    <select
+                      className="compact-select"
+                      value={bibleVerseNumFormat}
+                      onChange={(e) =>
+                        setBibleVerseNumFormat(
+                          e.target.value as "dot" | "jeol" | "bracket" | "none"
+                        )
+                      }
+                    >
+                      <option value="dot">1. 점 표기</option>
+                      <option value="jeol">1절 표기</option>
+                      <option value="bracket">[1] 대괄호</option>
+                      <option value="none">절 번호 숨김</option>
+                    </select>
+                  </div>
+
+                  <div className="bible-pro-format-item">
+                    <span className="bible-pro-format-label">출처 표시</span>
+                    <select
+                      className="compact-select"
+                      value={bibleRefPosition}
+                      onChange={(e) =>
+                        setBibleRefPosition(
+                          e.target.value as
+                            | "tag-only"
+                            | "top-line"
+                            | "bottom-line"
+                        )
+                      }
+                    >
+                      <option value="tag-only">상단 태그만</option>
+                      <option value="top-line">본문 첫 줄 포함</option>
+                      <option value="bottom-line">본문 끝 줄 포함</option>
+                    </select>
+                  </div>
+
+                  <div className="bible-pro-format-item">
+                    <span className="bible-pro-format-label">권 이름 표기</span>
+                    <select
+                      className="compact-select"
+                      value={bibleUseShortRef ? "short" : "full"}
+                      onChange={(e) =>
+                        setBibleUseShortRef(e.target.value === "short")
+                      }
+                    >
+                      <option value="full">전체 (창세기 1:1)</option>
+                      <option value="short">약어 (창 1:1)</option>
+                    </select>
+                  </div>
+
+                  <div className="bible-pro-format-item">
+                    <span className="bible-pro-format-label">순서 제목</span>
+                    <input
+                      type="text"
+                      className="studio-input"
+                      placeholder="비워두면 구절 자동"
+                      value={bibleSectionTitleInput}
+                      onChange={(e) =>
+                        setBibleSectionTitleInput(e.target.value)
+                      }
+                    />
+                  </div>
+
+                  <div className="bible-pro-format-item">
+                    <span className="bible-pro-format-label">배경 미디어</span>
+                    <select
+                      className="compact-select"
+                      value={bibleSectionBgId}
+                      onChange={(e) => setBibleSectionBgId(e.target.value)}
+                    >
+                      {mediaBin.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Staged Passages Queue (Compact when populated) */}
+              {bibleStagedPassages.length > 0 && (
+                <div className="slide-editor-field-card">
+                  <div className="pro-inspector-sec-head">
+                    <span className="pro-inspector-sec-title">
+                      담긴 말씀 목록 ({bibleStagedPassages.length}건)
+                    </span>
                     <button
                       type="button"
                       className="mini-slot-btn"
@@ -19776,21 +20376,10 @@ function MainOperatorConsole({
                     >
                       전체 비우기
                     </button>
-                  )}
-                </div>
+                  </div>
 
-                <div className="bible-staged-list">
-                  {bibleStagedPassages.length === 0 ? (
-                    <div className="bible-empty-hint" style={{ padding: "8px" }}>
-                      담긴 구절이 없으면 현재 왼쪽에서 선택된{" "}
-                      <strong style={{ color: "var(--text-main)" }}>
-                        [{currentBookMeta.koName} {safeChapter}:
-                        {formatVerseNumbersCompact(activeValidVerses)}]
-                      </strong>{" "}
-                      구절로 슬라이드가 바로 생성됩니다. 여러 구절을 합치려면 [+ 담기]를 누르세요.
-                    </div>
-                  ) : (
-                    bibleStagedPassages.map((item, idx) => (
+                  <div className="bible-staged-list">
+                    {bibleStagedPassages.map((item, idx) => (
                       <div key={item.id} className="slide-editor-mini-row">
                         <div
                           style={{
@@ -19801,21 +20390,24 @@ function MainOperatorConsole({
                             flex: 1,
                           }}
                         >
-                          <span className="slide-seq-pill">#{idx + 1}</span>
+                          <span className="pro-seq-badge">#{idx + 1}</span>
                           <span
                             style={{
-                              fontSize: "12px",
+                              fontSize: "12.5px",
                               fontWeight: 700,
                               color: "var(--text-main)",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
                             }}
                           >
                             {formatBiblePassageLabel(item, false)}
                           </span>
-                          <span className="mono-tag">
+                          <span className="mono-tag" style={{ flexShrink: 0 }}>
                             ({getPassageVerseNumbers(item).length}절)
                           </span>
                         </div>
-                        <div style={{ display: "flex", gap: "3px" }}>
+                        <div style={{ display: "flex", gap: "3px", flexShrink: 0 }}>
                           <button
                             type="button"
                             className="mini-slot-btn"
@@ -19861,233 +20453,40 @@ function MainOperatorConsole({
                           </button>
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {/* 2. Slide Formatting & Section Background Options */}
-              <div className="slide-editor-field-card">
-                <span
-                  className="mono-tag"
-                  style={{ color: "var(--text-main)", fontWeight: 600 }}
-                >
-                  슬라이드 분할 규격 및 배경 설정
-                </span>
-
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
-                    gap: "6px",
-                    minWidth: 0,
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "2px" }}
-                    >
-                      슬라이드당 절 수:
-                    </span>
-                    <select
-                      className="compact-select"
-                      style={{ width: "100%", height: "25px" }}
-                      value={bibleVersesPerSlide}
-                      onChange={(e) =>
-                        setBibleVersesPerSlide(Number(e.target.value))
-                      }
-                    >
-                      <option value={1}>1절씩 (권장 · 가독성 최고)</option>
-                      <option value={2}>2절씩 묶음</option>
-                      <option value={3}>3절씩 묶음</option>
-                      <option value={4}>4절씩 묶음</option>
-                    </select>
-                  </div>
-
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "2px" }}
-                    >
-                      절 번호 표기 방식:
-                    </span>
-                    <select
-                      className="compact-select"
-                      style={{ width: "100%", height: "25px" }}
-                      value={bibleVerseNumFormat}
-                      onChange={(e) =>
-                        setBibleVerseNumFormat(
-                          e.target.value as "dot" | "jeol" | "bracket" | "none"
-                        )
-                      }
-                    >
-                      <option value="dot">1. 태초에... (기본 점 표기)</option>
-                      <option value="jeol">1절 태초에... (절 표기)</option>
-                      <option value="bracket">[1] 태초에... (대괄호)</option>
-                      <option value="none">절 번호 숨김 (본문만)</option>
-                    </select>
-                  </div>
-
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "2px" }}
-                    >
-                      장/절 출처 표시 위치:
-                    </span>
-                    <select
-                      className="compact-select"
-                      style={{ width: "100%", height: "25px" }}
-                      value={bibleRefPosition}
-                      onChange={(e) =>
-                        setBibleRefPosition(
-                          e.target.value as
-                            | "tag-only"
-                            | "top-line"
-                            | "bottom-line"
-                        )
-                      }
-                    >
-                      <option value="tag-only">
-                        슬라이드 상단 태그에만 표시
-                      </option>
-                      <option value="top-line">
-                        자막 본문 첫 줄에 [창세기 1:1] 포함
-                      </option>
-                      <option value="bottom-line">
-                        자막 본문 끝 줄에 (창세기 1:1) 포함
-                      </option>
-                    </select>
-                  </div>
-
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "2px" }}
-                    >
-                      성경 권 이름 표기:
-                    </span>
-                    <select
-                      className="compact-select"
-                      style={{ width: "100%", height: "25px" }}
-                      value={bibleUseShortRef ? "short" : "full"}
-                      onChange={(e) =>
-                        setBibleUseShortRef(e.target.value === "short")
-                      }
-                    >
-                      <option value="full">전체 이름 (창세기 1:1)</option>
-                      <option value="short">약어 표기 (창 1:1)</option>
-                    </select>
+                    ))}
                   </div>
                 </div>
+              )}
 
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
-                    gap: "6px",
-                    marginTop: "2px",
-                    minWidth: 0,
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "2px" }}
-                    >
-                      생성될 말씀 섹션 제목 (선택):
-                    </span>
-                    <input
-                      type="text"
-                      className="studio-input"
-                      style={{ height: "25px" }}
-                      placeholder="비워두면 성경 구절 자동 입력"
-                      value={bibleSectionTitleInput}
-                      onChange={(e) =>
-                        setBibleSectionTitleInput(e.target.value)
-                      }
-                    />
-                  </div>
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "2px" }}
-                    >
-                      말씀 섹션 전용 배경 미디어:
-                    </span>
-                    <select
-                      className="compact-select"
-                      style={{ width: "100%", height: "25px" }}
-                      value={bibleSectionBgId}
-                      onChange={(e) => setBibleSectionBgId(e.target.value)}
-                    >
-                      {mediaBin.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. Live Preview of Generated Bible Slides */}
+              {/* Live Preview of Generated Bible Slides */}
               <div
                 className="slide-editor-field-card"
                 style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
               >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{ color: "var(--text-main)", fontWeight: 600 }}
-                  >
-                    생성될 성경 슬라이드 미리보기 (총{" "}
-                    {previewGeneratedSlides.length}장)
+                <div className="pro-inspector-sec-head">
+                  <span className="pro-inspector-sec-title">
+                    슬라이드 미리보기 ({previewGeneratedSlides.length}장)
                   </span>
-                  <span className="live-dot-badge">
+                  <span className="pro-line-count-pill">
                     {bibleStagedPassages.length > 0
-                      ? "목록 기준"
-                      : "현재 선택 범위 기준"}
+                      ? `담긴 ${bibleStagedPassages.length}구절`
+                      : "현재 선택 절"}
                   </span>
                 </div>
 
                 <div className="bible-preview-slides-list">
                   {previewGeneratedSlides.map((sItem, idx) => (
-                    <div key={sItem.id} className="bible-preview-slide-item">
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "6px",
-                          marginBottom: "3px",
-                        }}
-                      >
-                        <span className="slide-seq-pill">#{idx + 1}</span>
-                        <span
-                          className="mono-tag"
-                          style={{
-                            color: "var(--accent-text)",
-                            fontWeight: 700,
-                          }}
-                        >
+                    <div
+                      key={sItem.id}
+                      className="bible-preview-slide-item is-pro-readable"
+                    >
+                      <div className="bible-pro-preview-item-head">
+                        <span className="pro-seq-badge">#{idx + 1}</span>
+                        <span className="bible-pro-preview-tag">
                           {sItem.section_tag}
                         </span>
                       </div>
-                      <div
-                        style={{
-                          fontSize: "11.5px",
-                          color: "var(--text-main)",
-                          whiteSpace: "pre-line",
-                          lineHeight: 1.42,
-                        }}
-                      >
+                      <div className="bible-pro-preview-lyric">
                         {sItem.lyric_text}
                       </div>
                     </div>
@@ -20100,38 +20499,51 @@ function MainOperatorConsole({
           {/* Footer Action Buttons */}
           <div className="slide-editor-window-footer">
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span className="mono-tag" style={{ color: "var(--text-sub)" }}>
-                총 {previewGeneratedSlides.length}장의 성경 말씀 슬라이드가 준비되었습니다
+              <span
+                style={{
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  color: "var(--text-sub)",
+                }}
+              >
+                준비된 말씀 슬라이드 {previewGeneratedSlides.length}장
               </span>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                flexWrap: "wrap",
+              }}
+            >
               <button
                 type="button"
                 className="btn-pill"
-                style={{ height: "28px", padding: "0 12px" }}
+                style={{ height: "32px", padding: "0 13px" }}
                 onClick={() => handleCommitBibleSlides(false, false)}
-                title={`현재 선택된 [${activeDeck.title}] 섹션의 끝에 성경 슬라이드를 추가합니다`}
+                title={`현재 선택된 [${activeDeck.title}] 순서의 끝에 성경 슬라이드를 추가합니다`}
               >
-                + 현재 [{activeDeck.category}] 섹션에 추가
+                현재 순서에 추가
               </button>
               <button
                 type="button"
-                className="btn-pill sage-accent"
-                style={{ height: "28px", padding: "0 12px" }}
+                className="btn-pill is-neutral-active"
+                style={{ height: "32px", padding: "0 14px" }}
                 onClick={() => handleCommitBibleSlides(true, false)}
-                title="예배 덱에 새로운 [말씀] 섹션으로 추가합니다 (현재 송출 화면 유지)"
+                title="예배 순서 목록에 새로운 [말씀] 순서로 추가합니다 (현재 송출 화면 유지)"
               >
-                + 새 [말씀] 섹션으로 추가
+                + 새 말씀 순서 추가
               </button>
               <button
                 type="button"
                 className="btn-pill primary-indigo"
-                style={{ height: "28px", padding: "0 14px" }}
+                style={{ height: "32px", padding: "0 15px" }}
                 onClick={() => handleCommitBibleSlides(true, true)}
-                title="새 [말씀] 섹션으로 추가함과 동시에 첫 번째 구절을 즉시 송출합니다"
+                title="새 [말씀] 순서로 추가함과 동시에 첫 번째 구절을 즉시 송출합니다"
               >
-                + 새 [말씀] 섹션 추가 후 즉시 송출
+                추가 후 바로 송출
               </button>
             </div>
           </div>
@@ -20140,7 +20552,13 @@ function MainOperatorConsole({
     );
   };
 
-  const renderPraiseStudioModal = () => {
+  const renderPraiseStudioModal = (inlineMode: boolean = false) => {
+    const closePraiseStudioView = () => {
+      setIsPraiseModalOpen(false);
+      if (inlineMode) {
+        setActiveMainTab("worship");
+      }
+    };
     const previewPraiseSlides = splitPraiseLyricsIntoSlides(
       praiseRawLyrics,
       praiseLinesPerSlide,
@@ -20178,7 +20596,7 @@ function MainOperatorConsole({
     const totalPraiseCount =
       praiseCatalogDb?.totalCount || totalHymnCount + totalCcmCount;
 
-    const PRAISE_ROW_STEP = 52;
+    const PRAISE_ROW_STEP = 56;
     const PRAISE_VISIBLE_COUNT = 36;
     const startIdx = Math.max(
       0,
@@ -20265,38 +20683,56 @@ function MainOperatorConsole({
 
     return (
       <div
-        className="bible-studio-modal-overlay"
-        onClick={() => setIsPraiseModalOpen(false)}
+        className={
+          inlineMode
+            ? "left-column inline-studio-center-root"
+            : "bible-studio-modal-overlay"
+        }
+        onClick={inlineMode ? undefined : () => closePraiseStudioView()}
       >
         <div
-          className="bible-studio-window"
-          style={{
-            transform: `translate3d(${editorWinPos.x}px, ${editorWinPos.y}px, 0)`,
-          }}
+          className={`bible-studio-window ${
+            inlineMode ? "is-inline-center-studio" : ""
+          }`}
+          style={
+            inlineMode
+              ? undefined
+              : {
+                  transform: `translate3d(${editorWinPos.x}px, ${editorWinPos.y}px, 0)`,
+                }
+          }
           onClick={(e) => e.stopPropagation()}
         >
           {/* Top Header */}
           <div
             className="slide-editor-window-header"
-            title="상단 바를 잡고 드래그하면 찬양 가사 검색 스튜디오 창을 이동할 수 있습니다"
-            onMouseDown={(e) => {
-              const targetTag =
-                (e.target as HTMLElement)?.tagName?.toUpperCase() || "";
-              if (
-                targetTag === "BUTTON" ||
-                targetTag === "INPUT" ||
-                targetTag === "SELECT"
-              ) {
-                return;
-              }
-              e.preventDefault();
-              editorWinDragRef.current = {
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: editorWinPos.x,
-                origY: editorWinPos.y,
-              };
-            }}
+            title={
+              inlineMode
+                ? "찬양 가사 통합 검색 스튜디오"
+                : "상단 바를 잡고 드래그하면 찬양 가사 검색 스튜디오 창을 이동할 수 있습니다"
+            }
+            onMouseDown={
+              inlineMode
+                ? undefined
+                : (e) => {
+                    const targetTag =
+                      (e.target as HTMLElement)?.tagName?.toUpperCase() || "";
+                    if (
+                      targetTag === "BUTTON" ||
+                      targetTag === "INPUT" ||
+                      targetTag === "SELECT"
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    editorWinDragRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      origX: editorWinPos.x,
+                      origY: editorWinPos.y,
+                    };
+                  }
+            }
           >
             <div
               style={{
@@ -20304,17 +20740,21 @@ function MainOperatorConsole({
                 alignItems: "center",
                 gap: "8px",
                 minWidth: 0,
+                flex: 1,
               }}
             >
               <span className="pro-cat-badge cat-praise">찬양 가사</span>
               <span
                 style={{
-                  fontSize: "12px",
-                  fontWeight: 600,
+                  fontSize: "13.5px",
+                  fontWeight: 700,
                   color: "var(--text-main)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
                 }}
               >
-                새찬송가 · CCM 통합 검색 및 자동 분할
+                새찬송가 645장 · CCM · 영어 찬양 통합 검색
               </span>
               {praiseStatusToast && (
                 <span
@@ -20322,6 +20762,7 @@ function MainOperatorConsole({
                   style={{
                     color: "var(--accent-text)",
                     borderColor: "var(--accent-blue)",
+                    flexShrink: 0,
                   }}
                 >
                   {praiseStatusToast}
@@ -20329,105 +20770,77 @@ function MainOperatorConsole({
               )}
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
               <button
                 type="button"
-                className="btn-pill conti-accent"
-                style={{ height: "24px", padding: "0 10px" }}
-                onClick={() => openWorshipNoteContiModal()}
+                className="btn-pill"
+                style={{ height: "30px", padding: "0 11px" }}
+                onClick={() => void openWorshipNoteContiModal()}
                 title="Radiant WorshipNote에서 작성한 주차별 콘티를 불러와 한 번에 찬양 슬라이드 덱을 생성합니다"
               >
-                <StudioContiSyncSvg size={11} />
+                <StudioContiSyncSvg size={12} />
                 <span>WorshipNote 콘티 불러오기</span>
               </button>
               <button
                 type="button"
                 className="btn-pill"
-                style={{ height: "24px", padding: "0 10px" }}
-                onClick={() => setIsPraiseModalOpen(false)}
+                style={{ height: "30px", padding: "0 12px" }}
+                onClick={() => closePraiseStudioView()}
               >
-                닫기 (ESC)
+                {inlineMode ? "송출 화면으로 (ESC)" : "닫기 (ESC)"}
               </button>
             </div>
           </div>
 
-          {/* Body: 2-Column Workstation Layout */}
-          <div className="bible-studio-body">
-            {/* LEFT COLUMN: Song Search Box, Category Tabs, and Search Results List */}
-            <div className="bible-studio-left-col">
-              {/* 1. Online & Built-in Praise Lyrics Search Box */}
-              <div className="slide-editor-field-card">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{ color: "var(--text-main)", fontWeight: 600 }}
+          {/* Body: ProPresenter Style 2-Column Song Library & Split Preview */}
+          <div className="bible-studio-body praise-pro-2col">
+            {/* LEFT COLUMN: High-Contrast Search, Category Switch & Virtualized Song Catalog */}
+            <div className="praise-pro-left-col">
+              {/* 1. Category Filter + Large Search Box */}
+              <div className="slide-editor-field-card praise-pro-search-card">
+                <div className="segmented-group praise-pro-cat-grid">
+                  <button
+                    type="button"
+                    className={`seg-btn ${
+                      praiseCategoryTab === "ALL" ? "is-selected" : ""
+                    }`}
+                    onClick={() => setPraiseCategoryTab("ALL")}
                   >
-                    찬송가 · 한국어 CCM · 영어 Hillsong 검색
-                  </span>
-                  <div className="segmented-pill-group">
-                    <button
-                      type="button"
-                      className={`seg-btn ${
-                        praiseCategoryTab === "ALL" ? "is-active" : ""
-                      }`}
-                      style={{ padding: "0 8px", fontSize: "10px" }}
-                      onClick={() => setPraiseCategoryTab("ALL")}
-                    >
-                      전체 ({totalPraiseCount.toLocaleString()})
-                    </button>
-                    <button
-                      type="button"
-                      className={`seg-btn ${
-                        praiseCategoryTab === "HYMN" ? "is-active" : ""
-                      }`}
-                      style={{ padding: "0 8px", fontSize: "10px" }}
-                      onClick={() => setPraiseCategoryTab("HYMN")}
-                    >
-                      새찬송가 645장
-                    </button>
-                    <button
-                      type="button"
-                      className={`seg-btn ${
-                        praiseCategoryTab === "CCM" ? "is-active" : ""
-                      }`}
-                      style={{ padding: "0 8px", fontSize: "10px" }}
-                      onClick={() => setPraiseCategoryTab("CCM")}
-                    >
-                      한국어 CCM
-                    </button>
-                    <button
-                      type="button"
-                      className={`seg-btn ${
-                        praiseCategoryTab === "ENG" ? "is-active" : ""
-                      }`}
-                      style={{ padding: "0 8px", fontSize: "10px" }}
-                      onClick={() => setPraiseCategoryTab("ENG")}
-                    >
-                      영어 · Hillsong
-                    </button>
-                  </div>
+                    전체 ({totalPraiseCount.toLocaleString()})
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${
+                      praiseCategoryTab === "HYMN" ? "is-selected" : ""
+                    }`}
+                    onClick={() => setPraiseCategoryTab("HYMN")}
+                  >
+                    새찬송가
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${
+                      praiseCategoryTab === "CCM" ? "is-selected" : ""
+                    }`}
+                    onClick={() => setPraiseCategoryTab("CCM")}
+                  >
+                    한국어 CCM
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${
+                      praiseCategoryTab === "ENG" ? "is-selected" : ""
+                    }`}
+                    onClick={() => setPraiseCategoryTab("ENG")}
+                  >
+                    영어 · Hillsong
+                  </button>
                 </div>
 
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "minmax(0, 1fr) auto auto",
-                    gap: "6px",
-                    alignItems: "center",
-                  }}
-                >
+                <div className="praise-pro-search-row">
                   <input
                     type="text"
-                    className="studio-input"
-                    style={{ height: "28px", padding: "0 9px", fontSize: "12px" }}
+                    className="studio-input praise-pro-search-input"
                     value={praiseSearchQuery}
                     onChange={(e) => {
                       userManuallyPickedLocalRef.current = "";
@@ -20444,46 +20857,42 @@ function MainOperatorConsole({
                     }}
                     placeholder={
                       praiseCategoryTab === "HYMN"
-                        ? "찬송가 장수(예: 1, 79장, 305, 통일 40) 또는 제목/가사 입력..."
+                        ? "장수(예: 305장) 또는 제목·가사 입력..."
                         : praiseCategoryTab === "ENG"
-                          ? "영어 찬양 · Hillsong · Gospel 곡명/아티스트(예: Kirk Franklin, Wanna Be Happy, Way Maker)..."
-                          : "찬송가 장수(305장), 한국어 CCM, 영어 · Hillsong(예: Wanna Be Happy) 또는 가사 입력..."
+                          ? "곡명·아티스트 (예: Way Maker, Hillsong)..."
+                          : "찬송가 장수(305장), CCM 곡명 또는 가사 검색..."
                     }
                     autoFocus
                   />
                   <button
                     type="button"
-                    className="btn-pill primary-indigo"
-                    style={{ height: "28px", padding: "0 12px" }}
+                    className="btn-pill is-neutral-active"
+                    style={{ height: "36px", padding: "0 12px" }}
                     disabled={isPraiseSearching}
                     onClick={() => handleSearchPraiseLyrics()}
+                    title="내장 DB 외에 온라인 찬양 가사까지 확장 검색합니다"
                   >
-                    {isPraiseSearching ? "검색 중..." : "가사 검색"}
+                    {isPraiseSearching ? "검색 중..." : "온라인 검색"}
                   </button>
-                  <button
-                    type="button"
-                    className="btn-pill"
-                    style={{ height: "28px", padding: "0 10px" }}
-                    onClick={() => {
-                      setPraiseSearchQuery("");
-                      setPraiseOnlineExtraResults([]);
-                    }}
-                    title="검색어 초기화 및 전체 목록 보기"
-                  >
-                    전체 보기
-                  </button>
+                  {praiseSearchQuery.trim().length > 0 && (
+                    <button
+                      type="button"
+                      className="btn-pill"
+                      style={{ height: "36px", padding: "0 10px" }}
+                      onClick={() => {
+                        setPraiseSearchQuery("");
+                        setPraiseOnlineExtraResults([]);
+                      }}
+                      title="검색어 초기화"
+                    >
+                      초기화
+                    </button>
+                  )}
                 </div>
 
-                {/* Hymn Range Selector OR Quick CCM Keywords */}
+                {/* Hymn Range Selector OR Compact Quick Praise Keywords */}
                 {praiseCategoryTab === "HYMN" ? (
-                  <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      gap: "4px",
-                      marginTop: "2px",
-                    }}
-                  >
+                  <div className="praise-pro-chips-row">
                     {HYMN_RANGE_OPTIONS.map((opt) => {
                       const isRangeActive =
                         !praiseSearchQuery.trim() &&
@@ -20493,14 +20902,9 @@ function MainOperatorConsole({
                         <button
                           key={opt.label}
                           type="button"
-                          className={`mini-slot-btn ${
-                            isRangeActive ? "primary" : ""
+                          className={`pro-quick-tag-chip ${
+                            isRangeActive ? "is-active" : ""
                           }`}
-                          style={{
-                            height: "21px",
-                            padding: "0 7px",
-                            fontSize: "10px",
-                          }}
                           onClick={() => {
                             setPraiseSearchQuery("");
                             setPraiseHymnRange(opt.range);
@@ -20511,25 +20915,13 @@ function MainOperatorConsole({
                       );
                     })}
                   </div>
-                ) : (
-                  <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      gap: "4px",
-                      marginTop: "2px",
-                    }}
-                  >
-                    {activeQuickPraiseKeywords.map((kw) => (
+                ) : !praiseSearchQuery.trim() ? (
+                  <div className="praise-pro-chips-row">
+                    {activeQuickPraiseKeywords.slice(0, 9).map((kw) => (
                       <button
                         key={kw}
                         type="button"
-                        className="mini-slot-btn"
-                        style={{
-                          height: "21px",
-                          padding: "0 7px",
-                          fontSize: "10px",
-                        }}
+                        className="pro-quick-tag-chip"
                         onClick={() => {
                           setPraiseSearchQuery(kw);
                           handleSearchPraiseLyrics(kw);
@@ -20539,34 +20931,17 @@ function MainOperatorConsole({
                       </button>
                     ))}
                   </div>
-                )}
+                ) : null}
               </div>
 
-              {/* 2. Search Results List */}
+              {/* 2. Virtualized Song Catalog List */}
               <div
                 className="slide-editor-field-card"
                 style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
               >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                    minWidth: 0,
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{
-                      color: "var(--text-main)",
-                      fontWeight: 600,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    찬양 목록 ({combinedPraiseResults.length.toLocaleString()}곡 · 클릭 시 자동 분할)
+                <div className="pro-inspector-sec-head">
+                  <span className="pro-inspector-sec-title">
+                    찬양 목록 ({combinedPraiseResults.length.toLocaleString()}곡)
                   </span>
                   {(isPraiseFetchingLyrics || isPraiseCatalogLoading) && (
                     <span
@@ -20574,7 +20949,7 @@ function MainOperatorConsole({
                       style={{ color: "var(--accent-text)", flexShrink: 0 }}
                     >
                       {isPraiseCatalogLoading
-                        ? "대용량 찬양 DB 로드 중..."
+                        ? "찬양 DB 로드 중..."
                         : "가사 불러오는 중..."}
                     </span>
                   )}
@@ -20590,15 +20965,16 @@ function MainOperatorConsole({
                   {combinedPraiseResults.length === 0 ? (
                     <div
                       style={{
-                        padding: "24px 12px",
+                        padding: "28px 14px",
                         textAlign: "center",
                         color: "var(--text-sub)",
-                        fontSize: "12px",
+                        fontSize: "13px",
+                        lineHeight: 1.55,
                       }}
                     >
                       {isPraiseSearching
                         ? "온라인 찬양 가사 데이터베이스를 검색하고 있습니다..."
-                        : "검색 결과가 없습니다. 상단 '가사 검색' 버튼을 눌러 온라인에서 찾거나 우측 창에 가사를 직접 붙여넣으세요."}
+                        : "일치하는 곡이 없습니다. 상단 [온라인 검색]을 누르거나 우측 입력창에 가사를 직접 붙여넣으세요."}
                     </div>
                   ) : (
                     <>
@@ -20623,13 +20999,13 @@ function MainOperatorConsole({
                         return (
                           <div
                             key={`${item.track_id}-${idx}`}
-                            className={`bible-verse-row ${
+                            className={`bible-verse-row praise-pro-song-row ${
                               isSelected ? "is-in-range" : ""
                             }`}
                             style={{
-                              height: "48px",
-                              minHeight: "48px",
-                              maxHeight: "48px",
+                              height: "52px",
+                              minHeight: "52px",
+                              maxHeight: "52px",
                               alignItems: "center",
                               flexShrink: 0,
                               overflow: "hidden",
@@ -20640,9 +21016,7 @@ function MainOperatorConsole({
                               void handleSelectPraiseTrack(item);
                             }}
                           >
-                            <span className="bible-verse-num-badge">
-                              #{idx + 1}
-                            </span>
+                            <span className="pro-seq-badge">#{idx + 1}</span>
                             <div
                               style={{
                                 flex: 1,
@@ -20650,91 +21024,39 @@ function MainOperatorConsole({
                                 overflow: "hidden",
                               }}
                             >
-                              <div
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: "5px",
-                                  flexWrap: "nowrap",
-                                  minWidth: 0,
-                                }}
-                              >
-                                <span
-                                  style={{
-                                    fontSize: "12px",
-                                    fontWeight: 700,
-                                    color: "var(--text-main)",
-                                    overflow: "hidden",
-                                    textOverflow: "ellipsis",
-                                    whiteSpace: "nowrap",
-                                    flex: 1,
-                                    minWidth: 0,
-                                  }}
-                                >
+                              <div className="praise-pro-song-title-line">
+                                <span className="praise-pro-song-title">
                                   {item.title}
                                 </span>
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "4px",
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  {isCustomPraiseItem ? (
-                                    <span
-                                      className="live-dot-badge"
-                                      style={{
-                                        height: "18px",
-                                        fontSize: "9.5px",
-                                        padding: "0 6px",
-                                        color: "var(--accent-text)",
-                                        borderColor: "var(--accent-blue)",
-                                      }}
-                                    >
-                                      교회 등록곡
-                                    </span>
-                                  ) : hasSavedOverride ? (
-                                    <span
-                                      className="live-dot-badge"
-                                      style={{
-                                        height: "18px",
-                                        fontSize: "9.5px",
-                                        padding: "0 6px",
-                                        color: "#D97706",
-                                        borderColor: "rgba(217, 119, 6, 0.45)",
-                                      }}
-                                    >
-                                      가사 수정됨
-                                    </span>
-                                  ) : null}
-                                  <span
-                                    className="live-dot-badge"
+                                {(isCustomPraiseItem ||
+                                  hasSavedOverride ||
+                                  !isBuiltin) && (
+                                  <div
                                     style={{
-                                      height: "18px",
-                                      fontSize: "9.5px",
-                                      padding: "0 6px",
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: "4px",
                                       flexShrink: 0,
-                                      color: isBuiltin
-                                        ? "var(--linear-green)"
-                                        : "var(--accent-text)",
                                     }}
                                   >
-                                    {isBuiltin ? "내장 즉시 로드" : "온라인 가사"}
-                                  </span>
-                                </div>
+                                    {isCustomPraiseItem ? (
+                                      <span className="praise-pro-status-pill is-custom">
+                                        교회 등록곡
+                                      </span>
+                                    ) : hasSavedOverride ? (
+                                      <span className="praise-pro-status-pill is-edited">
+                                        수정됨
+                                      </span>
+                                    ) : null}
+                                    {!isBuiltin && (
+                                      <span className="praise-pro-status-pill is-online">
+                                        온라인
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                               </div>
-                              <div
-                                style={{
-                                  fontSize: "10.5px",
-                                  color: "var(--text-sub)",
-                                  marginTop: "1px",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
+                              <div className="praise-pro-song-artist">
                                 {item.artist}
                                 {item.album ? ` · ${item.album}` : ""}
                               </div>
@@ -20756,105 +21078,17 @@ function MainOperatorConsole({
               </div>
             </div>
 
-            {/* RIGHT COLUMN: 2-Line Split Options, Editable Raw Lyrics, and Live Slide Preview */}
-            <div className="bible-studio-right-col">
-              {/* 1. 2-Line Split Options & Section Meta */}
-              <div className="slide-editor-field-card">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                    minWidth: 0,
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{ color: "var(--text-main)", fontWeight: 600 }}
-                  >
-                    줄 수 분할 방식 및 순서 설정
-                  </span>
-                  <span
-                    className="live-dot-badge"
-                    style={{ color: "var(--accent-text)", flexShrink: 0 }}
-                  >
-                    {praiseLinesPerSlide > 0
-                      ? `${praiseLinesPerSlide}줄씩 자동 분할`
-                      : "빈 줄(단락) 기준 분할"}
-                  </span>
-                </div>
-
-                {/* Lines per slide selector */}
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "6px",
-                    flexWrap: "wrap",
-                    minWidth: 0,
-                  }}
-                >
-                  <div className="segmented-pill-group">
-                    {[
-                      { val: 2, label: "2줄씩 나누기 (권장)" },
-                      { val: 1, label: "1줄씩" },
-                      { val: 3, label: "3줄씩" },
-                      { val: 4, label: "4줄씩" },
-                      { val: 0, label: "빈 줄(단락) 기준" },
-                    ].map((opt) => (
-                      <button
-                        key={opt.val}
-                        type="button"
-                        className={`seg-btn ${
-                          praiseLinesPerSlide === opt.val ? "is-active" : ""
-                        }`}
-                        style={{ padding: "0 8px", fontSize: "10px" }}
-                        onClick={() => setPraiseLinesPerSlide(opt.val)}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {praiseLinesPerSlide > 0 && (
-                    <button
-                      type="button"
-                      className={`mini-slot-btn ${
-                        praiseRespectStanza ? "primary" : ""
-                      }`}
-                      style={{ height: "22px", padding: "0 7px", flexShrink: 0 }}
-                      onClick={() => setPraiseRespectStanza((v) => !v)}
-                      title="절/후렴 사이 빈 줄이 있을 때 다음 단락의 첫 줄과 합치지 않고 단락별로 나누기"
-                    >
-                      단락 구분 유지: {praiseRespectStanza ? "켜짐" : "꺼짐"}
-                    </button>
-                  )}
-                </div>
-
-                {/* Section Title, Artist/Description & Background */}
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns:
-                      "minmax(0, 1.15fr) minmax(0, 0.9fr) minmax(0, 0.95fr)",
-                    gap: "6px",
-                    marginTop: "2px",
-                    minWidth: 0,
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "2px" }}
-                    >
-                      찬양 제목 (섹션명):
-                    </span>
+            {/* RIGHT COLUMN: Song Metadata, Split Controls & Full-Height Side-by-Side Editor + Slide Preview */}
+            <div className="praise-pro-right-col">
+              {/* 1. Song Metadata & Line Split Bar */}
+              <div className="slide-editor-field-card praise-pro-top-card">
+                <div className="praise-pro-meta-grid">
+                  <div className="bible-pro-format-item">
+                    <span className="bible-pro-format-label">찬양 제목</span>
                     <input
                       type="text"
                       className="studio-input"
-                      style={{ width: "100%", height: "25px" }}
+                      style={{ fontWeight: 700 }}
                       value={praiseSectionTitleInput}
                       onChange={(e) =>
                         setPraiseSectionTitleInput(e.target.value)
@@ -20862,32 +21096,20 @@ function MainOperatorConsole({
                       placeholder="찬양 제목 입력..."
                     />
                   </div>
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "2px" }}
-                    >
-                      찬양팀 / 분류 설명:
-                    </span>
+                  <div className="bible-pro-format-item">
+                    <span className="bible-pro-format-label">찬양팀 / 분류</span>
                     <input
                       type="text"
                       className="studio-input"
-                      style={{ width: "100%", height: "25px" }}
                       value={praiseArtistInput}
                       onChange={(e) => setPraiseArtistInput(e.target.value)}
-                      placeholder="예: 마커스워십 · 우리교회"
+                      placeholder="예: 마커스워십 · 새찬송가"
                     />
                   </div>
-                  <div style={{ minWidth: 0 }}>
-                    <span
-                      className="mono-tag"
-                      style={{ display: "block", marginBottom: "2px" }}
-                    >
-                      찬양 섹션 기본 배경:
-                    </span>
+                  <div className="bible-pro-format-item">
+                    <span className="bible-pro-format-label">기본 배경 미디어</span>
                     <select
                       className="compact-select"
-                      style={{ width: "100%", height: "25px" }}
                       value={praiseSectionBgId}
                       onChange={(e) => setPraiseSectionBgId(e.target.value)}
                     >
@@ -20899,89 +21121,64 @@ function MainOperatorConsole({
                     </select>
                   </div>
                 </div>
-              </div>
 
-              {/* 2. Editable Raw Lyrics Textarea & Permanent Override Save Actions */}
-              <div className="slide-editor-field-card">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                    flexWrap: "wrap",
-                    minWidth: 0,
-                  }}
-                >
+                <div className="praise-pro-split-bar">
                   <div
                     style={{
                       display: "flex",
                       alignItems: "center",
                       gap: "6px",
-                      minWidth: 0,
+                      flexWrap: "wrap",
                     }}
                   >
-                    <span
-                      className="mono-tag"
-                      style={{
-                        color: "var(--text-main)",
-                        fontWeight: 600,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      찬양 가사 원문 (직접 편집 및 영구 저장)
-                    </span>
-                    {isCreatingCustomPraise ? (
-                      <span
-                        className="live-dot-badge"
-                        style={{
-                          height: "18px",
-                          fontSize: "9.5px",
-                          color: "var(--accent-text)",
-                          borderColor: "var(--accent-blue)",
-                        }}
+                    <div className="segmented-group">
+                      {[
+                        { val: 2, label: "2줄 (권장)" },
+                        { val: 1, label: "1줄" },
+                        { val: 3, label: "3줄" },
+                        { val: 4, label: "4줄" },
+                        { val: 0, label: "단락 기준" },
+                      ].map((opt) => (
+                        <button
+                          key={opt.val}
+                          type="button"
+                          className={`seg-btn ${
+                            praiseLinesPerSlide === opt.val ? "is-selected" : ""
+                          }`}
+                          onClick={() => setPraiseLinesPerSlide(opt.val)}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {praiseLinesPerSlide > 0 && (
+                      <button
+                        type="button"
+                        className={`mini-slot-btn ${
+                          praiseRespectStanza ? "primary" : ""
+                        }`}
+                        style={{ height: "28px", padding: "0 9px" }}
+                        onClick={() => setPraiseRespectStanza((v) => !v)}
+                        title="절/후렴 사이 빈 줄이 있을 때 다음 단락의 첫 줄과 합치지 않고 단락별로 나누기"
                       >
-                        새 찬양 등록 모드
-                      </span>
-                    ) : praiseSelectedTrack &&
-                      praiseOverridesMap.has(praiseSelectedTrack.track_id) ? (
-                      <span
-                        className="live-dot-badge"
-                        style={{
-                          height: "18px",
-                          fontSize: "9.5px",
-                          color: praiseSelectedTrack.track_id.startsWith(
-                            "custom-praise-"
-                          )
-                            ? "var(--accent-text)"
-                            : "#D97706",
-                        }}
-                      >
-                        {praiseSelectedTrack.track_id.startsWith("custom-praise-")
-                          ? "교회 등록곡"
-                          : "가사 수정됨"}
-                      </span>
-                    ) : null}
+                        단락 유지: {praiseRespectStanza ? "켜짐" : "꺼짐"}
+                      </button>
+                    )}
                   </div>
+
                   <div
                     style={{
                       display: "flex",
                       alignItems: "center",
                       gap: "5px",
-                      flexShrink: 0,
                       flexWrap: "wrap",
                     }}
                   >
                     <button
                       type="button"
-                      className="btn-pill primary-indigo"
-                      style={{
-                        height: "23px",
-                        padding: "0 9px",
-                        fontSize: "10.5px",
-                      }}
+                      className="btn-pill is-neutral-active"
+                      style={{ height: "28px", padding: "0 10px", fontSize: "12px" }}
                       onClick={handleSavePraiseLyricOverride}
                       title="수정한 찬양 제목·분류·가사를 영구 저장하여 다음번 검색 시에도 그대로 불러옵니다"
                     >
@@ -20992,7 +21189,7 @@ function MainOperatorConsole({
                       className={`mini-slot-btn ${
                         isCreatingCustomPraise ? "primary" : ""
                       }`}
-                      style={{ height: "23px", padding: "0 8px" }}
+                      style={{ height: "28px", padding: "0 9px", fontSize: "12px" }}
                       onClick={handleStartNewCustomPraise}
                       title="기존 곡을 덮어쓰지 않고 우리교회만의 새 찬양 곡으로 등록합니다"
                     >
@@ -21004,19 +21201,13 @@ function MainOperatorConsole({
                           type="button"
                           className="mini-slot-btn"
                           style={{
-                            height: "23px",
-                            padding: "0 8px",
+                            height: "28px",
+                            padding: "0 9px",
+                            fontSize: "12px",
                             color: "var(--on-air-red)",
                             borderColor: "var(--on-air-red-border)",
                           }}
                           onClick={handleRestoreOriginalPraiseLyrics}
-                          title={
-                            praiseSelectedTrack.track_id.startsWith(
-                              "custom-praise-"
-                            )
-                              ? "직접 등록한 이 찬양을 목록에서 삭제합니다"
-                              : "수정한 가사를 초기화하고 기본 내장 찬양 가사로 복원합니다"
-                          }
                         >
                           {praiseSelectedTrack.track_id.startsWith(
                             "custom-praise-"
@@ -21028,95 +21219,87 @@ function MainOperatorConsole({
                     <button
                       type="button"
                       className="mini-slot-btn"
-                      style={{ height: "23px", padding: "0 7px" }}
+                      style={{ height: "28px", padding: "0 8px", fontSize: "12px" }}
                       onClick={() => setPraiseRawLyrics("")}
                       title="가사 입력창 비우기"
                     >
-                      가사 비우기
+                      비우기
                     </button>
                   </div>
                 </div>
-                <textarea
-                  className="studio-textarea"
-                  style={{
-                    height: "102px",
-                    minHeight: "96px",
-                    maxHeight: "220px",
-                    resize: "vertical",
-                    fontSize: "11.5px",
-                    lineHeight: 1.44,
-                  }}
-                  value={praiseRawLyrics}
-                  onChange={(e) => setPraiseRawLyrics(e.target.value)}
-                  placeholder="좌측에서 찬양을 검색해 클릭하거나, 여기에 가사를 직접 수정·붙여넣은 뒤 [가사 수정 저장]을 누르면 다음 검색에도 수정된 가사가 그대로 유지됩니다."
-                />
               </div>
 
-              {/* 3. Live 2-Line Split Slides Preview */}
-              <div
-                className="slide-editor-field-card"
-                style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "6px",
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{ color: "var(--text-main)", fontWeight: 600 }}
-                  >
-                    분할 슬라이드 미리보기 (총 {previewPraiseSlides.length}장)
-                  </span>
-                  <span className="live-dot-badge">
-                    슬라이드당{" "}
-                    {praiseLinesPerSlide > 0
-                      ? `${praiseLinesPerSlide}줄`
-                      : "단락"}
-                  </span>
+              {/* 2. Side-by-Side Full-Height Raw Lyrics Editor + Slide Split Preview */}
+              <div className="praise-pro-editor-split">
+                {/* Left Half: Spacious Raw Lyrics Editor */}
+                <div className="slide-editor-field-card praise-pro-raw-pane">
+                  <div className="pro-inspector-sec-head">
+                    <span className="pro-inspector-sec-title">
+                      가사 원문 편집
+                    </span>
+                    {isCreatingCustomPraise ? (
+                      <span className="praise-pro-status-pill is-custom">
+                        새 찬양 등록 모드
+                      </span>
+                    ) : praiseSelectedTrack &&
+                      praiseOverridesMap.has(praiseSelectedTrack.track_id) ? (
+                      <span
+                        className={`praise-pro-status-pill ${
+                          praiseSelectedTrack.track_id.startsWith(
+                            "custom-praise-"
+                          )
+                            ? "is-custom"
+                            : "is-edited"
+                        }`}
+                      >
+                        {praiseSelectedTrack.track_id.startsWith("custom-praise-")
+                          ? "교회 등록곡"
+                          : "가사 수정됨"}
+                      </span>
+                    ) : (
+                      <span className="pro-line-count-pill">빈 줄: 단락 구분</span>
+                    )}
+                  </div>
+
+                  <textarea
+                    className="studio-textarea praise-pro-raw-textarea"
+                    value={praiseRawLyrics}
+                    onChange={(e) => setPraiseRawLyrics(e.target.value)}
+                    placeholder="좌측 목록에서 찬양을 선택하거나 가사를 직접 입력·붙여넣으세요. 수정 후 [가사 수정 저장]을 누르면 영구 보존됩니다."
+                  />
                 </div>
 
-                <div className="bible-preview-slides-list">
-                  {previewPraiseSlides.map((sItem, idx) => (
-                    <div
-                      key={`${sItem.section_tag}-${idx}`}
-                      className="bible-preview-slide-item"
-                    >
+                {/* Right Half: High-Contrast Slide Split Preview */}
+                <div className="slide-editor-field-card praise-pro-slides-pane">
+                  <div className="pro-inspector-sec-head">
+                    <span className="pro-inspector-sec-title">
+                      분할 슬라이드 미리보기 ({previewPraiseSlides.length}장)
+                    </span>
+                    <span className="pro-line-count-pill">
+                      {praiseLinesPerSlide > 0
+                        ? `${praiseLinesPerSlide}줄 분할`
+                        : "단락 분할"}
+                    </span>
+                  </div>
+
+                  <div className="bible-preview-slides-list">
+                    {previewPraiseSlides.map((sItem, idx) => (
                       <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "6px",
-                          marginBottom: "3px",
-                        }}
+                        key={`${sItem.section_tag}-${idx}`}
+                        className="bible-preview-slide-item is-pro-readable"
                       >
-                        <span className="slide-seq-pill">#{idx + 1}</span>
-                        <span
-                          className="mono-tag"
-                          style={{
-                            color: "var(--accent-text)",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {sItem.section_tag}
-                        </span>
+                        <div className="bible-pro-preview-item-head">
+                          <span className="pro-seq-badge">#{idx + 1}</span>
+                          <span className="bible-pro-preview-tag">
+                            {sItem.section_tag}
+                          </span>
+                        </div>
+                        <div className="bible-pro-preview-lyric is-praise">
+                          {sItem.lyric_text}
+                        </div>
                       </div>
-                      <div
-                        style={{
-                          fontSize: "12px",
-                          color: "var(--text-main)",
-                          whiteSpace: "pre-line",
-                          lineHeight: 1.45,
-                          fontWeight: 600,
-                        }}
-                      >
-                        {sItem.lyric_text}
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -21125,42 +21308,55 @@ function MainOperatorConsole({
           {/* Footer Action Buttons */}
           <div className="slide-editor-window-footer">
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span className="mono-tag" style={{ color: "var(--text-sub)" }}>
-                총 {previewPraiseSlides.length}장의 찬양 가사 슬라이드가 준비되었습니다 (
+              <span
+                style={{
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  color: "var(--text-sub)",
+                }}
+              >
+                준비된 찬양 슬라이드 {previewPraiseSlides.length}장 (
                 {praiseLinesPerSlide > 0
-                  ? `${praiseLinesPerSlide}줄씩 자동 분할`
-                  : "빈 줄 기준 분할"}
+                  ? `${praiseLinesPerSlide}줄 자동 분할`
+                  : "단락 기준 분할"}
                 )
               </span>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                flexWrap: "wrap",
+              }}
+            >
               <button
                 type="button"
                 className="btn-pill"
-                style={{ height: "28px", padding: "0 12px" }}
+                style={{ height: "32px", padding: "0 13px" }}
                 onClick={() => handleCommitPraiseSlides(false, false)}
-                title={`현재 선택된 [${activeDeck.title}] 섹션의 끝에 찬양 슬라이드를 추가합니다`}
+                title={`현재 선택된 [${activeDeck.title}] 순서의 끝에 찬양 슬라이드를 추가합니다`}
               >
-                + 현재 [{activeDeck.category}] 섹션에 추가
+                현재 순서에 추가
               </button>
               <button
                 type="button"
-                className="btn-pill sage-accent"
-                style={{ height: "28px", padding: "0 12px" }}
+                className="btn-pill is-neutral-active"
+                style={{ height: "32px", padding: "0 14px" }}
                 onClick={() => handleCommitPraiseSlides(true, false)}
-                title="예배 덱에 새로운 [찬양] 섹션으로 추가합니다 (현재 송출 화면 유지)"
+                title="예배 순서 목록에 새로운 [찬양] 순서로 추가합니다 (현재 송출 화면 유지)"
               >
-                + 새 [찬양] 섹션으로 추가
+                + 새 찬양 순서 추가
               </button>
               <button
                 type="button"
                 className="btn-pill primary-indigo"
-                style={{ height: "28px", padding: "0 14px" }}
+                style={{ height: "32px", padding: "0 15px" }}
                 onClick={() => handleCommitPraiseSlides(true, true)}
-                title="새 [찬양] 섹션으로 추가함과 동시에 첫 번째 가사를 즉시 송출합니다"
+                title="새 [찬양] 순서로 추가함과 동시에 첫 번째 가사를 즉시 송출합니다"
               >
-                + 새 [찬양] 섹션 추가 후 즉시 송출
+                추가 후 바로 송출
               </button>
             </div>
           </div>
@@ -21172,7 +21368,13 @@ function MainOperatorConsole({
   // ============================================================================
   // RADIANT WORSHIPNOTE CONTI STUDIO MODAL RENDERER (2-Column Broadcast Polish)
   // ============================================================================
-  const renderWorshipNoteContiModal = () => {
+  const renderWorshipNoteContiModal = (inlineMode: boolean = false) => {
+    const closeContiStudioView = () => {
+      setIsContiModalOpen(false);
+      if (inlineMode) {
+        setActiveMainTab("worship");
+      }
+    };
     const qFilter = contiFilterQuery.trim().toLowerCase();
     const filteredContis = qFilter
       ? contiList.filter((c) => {
@@ -21223,38 +21425,56 @@ function MainOperatorConsole({
 
     return (
       <div
-        className="bible-studio-modal-overlay"
-        onClick={() => setIsContiModalOpen(false)}
+        className={
+          inlineMode
+            ? "left-column inline-studio-center-root"
+            : "bible-studio-modal-overlay"
+        }
+        onClick={inlineMode ? undefined : () => closeContiStudioView()}
       >
         <div
-          className="conti-studio-window"
-          style={{
-            transform: `translate3d(${editorWinPos.x}px, ${editorWinPos.y}px, 0)`,
-          }}
+          className={`conti-studio-window ${
+            inlineMode ? "is-inline-center-studio" : ""
+          }`}
+          style={
+            inlineMode
+              ? undefined
+              : {
+                  transform: `translate3d(${editorWinPos.x}px, ${editorWinPos.y}px, 0)`,
+                }
+          }
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Draggable Studio Header */}
+          {/* Studio Header */}
           <div
             className="slide-editor-window-header"
-            title="상단 바를 잡고 드래그하면 WorshipNote 콘티 스튜디오 창을 이동할 수 있습니다"
-            onMouseDown={(e) => {
-              const targetTag =
-                (e.target as HTMLElement)?.tagName?.toUpperCase() || "";
-              if (
-                targetTag === "BUTTON" ||
-                targetTag === "INPUT" ||
-                targetTag === "SELECT"
-              ) {
-                return;
-              }
-              e.preventDefault();
-              editorWinDragRef.current = {
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: editorWinPos.x,
-                origY: editorWinPos.y,
-              };
-            }}
+            title={
+              inlineMode
+                ? "WorshipNote 주차별 콘티 연동 스튜디오 (우측 실시간 송출 모니터 상시 유지)"
+                : "상단 바를 잡고 드래그하면 WorshipNote 콘티 스튜디오 창을 이동할 수 있습니다"
+            }
+            onMouseDown={
+              inlineMode
+                ? undefined
+                : (e) => {
+                    const targetTag =
+                      (e.target as HTMLElement)?.tagName?.toUpperCase() || "";
+                    if (
+                      targetTag === "BUTTON" ||
+                      targetTag === "INPUT" ||
+                      targetTag === "SELECT"
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    editorWinDragRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      origX: editorWinPos.x,
+                      origY: editorWinPos.y,
+                    };
+                  }
+            }
           >
             <div
               style={{
@@ -21301,7 +21521,7 @@ function MainOperatorConsole({
               <button
                 type="button"
                 className="btn-pill"
-                style={{ height: "24px", padding: "0 10px" }}
+                style={{ height: "26px", padding: "0 10px" }}
                 onClick={() => openWorshipNoteWebApp()}
                 title="웹 브라우저에서 Radiant WorshipNote (radiant-worshipnote.vercel.app) 열기"
               >
@@ -21311,10 +21531,10 @@ function MainOperatorConsole({
               <button
                 type="button"
                 className="btn-pill"
-                style={{ height: "24px", padding: "0 10px" }}
-                onClick={() => setIsContiModalOpen(false)}
+                style={{ height: "26px", padding: "0 10px" }}
+                onClick={() => closeContiStudioView()}
               >
-                닫기 (ESC)
+                {inlineMode ? "예배 송출로 돌아가기 (ESC)" : "닫기 (ESC)"}
               </button>
             </div>
           </div>
@@ -22201,17 +22421,1593 @@ function MainOperatorConsole({
     );
   };
 
+  // ============================================================================
+  // PROPRESENTER-STYLE INLINE REFLOW CONTINUOUS LYRIC & SERMON EDITOR
+  // ============================================================================
+  const handleReflowSlideUpdate = (
+    deckId: string,
+    slideId: number,
+    field: "section_tag" | "lyric_text",
+    value: string
+  ) => {
+    let updatedLiveSlide: SlideItem | null = null;
+    const nextDecks = decksRef.current.map((d) => {
+      if (d.id !== deckId) return d;
+      return {
+        ...d,
+        slides: d.slides.map((s) => {
+          if (s.id !== slideId) return s;
+          const nextSlide = { ...s, [field]: value };
+          if (s.id === activeSlideIdRef.current) {
+            updatedLiveSlide = nextSlide;
+          }
+          return nextSlide;
+        }),
+      };
+    });
+    decksRef.current = nextDecks;
+    setDecks(nextDecks);
+    if (
+      reflowLiveSync &&
+      updatedLiveSlide &&
+      !isTextClearedRef.current
+    ) {
+      dispatchSlideToOutput(updatedLiveSlide, { isLiveEdit: true });
+    }
+  };
+
+  const handleReflowSplitSlideAtPos = (
+    deckId: string,
+    slideId: number,
+    splitPos?: number
+  ) => {
+    const targetDeck = decksRef.current.find((d) => d.id === deckId);
+    if (!targetDeck) return;
+    const idx = targetDeck.slides.findIndex((s) => s.id === slideId);
+    if (idx < 0) return;
+    const curSlide = targetDeck.slides[idx];
+    const fullText = curSlide.lyric_text || "";
+
+    let cutIdx =
+      typeof splitPos === "number" && splitPos >= 0 && splitPos <= fullText.length
+        ? splitPos
+        : -1;
+
+    if (cutIdx < 0) {
+      const textarea = document.querySelector(
+        `textarea[data-reflow-slide-id="${slideId}"]`
+      ) as HTMLTextAreaElement | null;
+      if (textarea && typeof textarea.selectionStart === "number") {
+        cutIdx = textarea.selectionStart;
+      }
+    }
+
+    if (cutIdx <= 0 || cutIdx >= fullText.length) {
+      const lines = fullText.split(/\r?\n/);
+      if (lines.length >= 2) {
+        const half = Math.ceil(lines.length / 2);
+        const headText = lines.slice(0, half).join("\n").trim();
+        const tailText = lines.slice(half).join("\n").trim();
+        cutIdx = headText.length;
+        const newSlideId = Date.now() + Math.floor(Math.random() * 10000);
+        const newSlide: SlideItem = {
+          ...curSlide,
+          id: newSlideId,
+          lyric_text: tailText,
+        };
+        const nextSlides = [...targetDeck.slides];
+        nextSlides[idx] = { ...curSlide, lyric_text: headText };
+        nextSlides.splice(idx + 1, 0, newSlide);
+        const nextDecks = decksRef.current.map((d) =>
+          d.id === deckId ? { ...d, slides: nextSlides } : d
+        );
+        decksRef.current = nextDecks;
+        setDecks(nextDecks);
+        window.setTimeout(() => {
+          const el = document.querySelector(
+            `textarea[data-reflow-slide-id="${newSlideId}"]`
+          ) as HTMLTextAreaElement | null;
+          if (el) {
+            el.focus();
+            el.setSelectionRange(0, 0);
+          }
+        }, 25);
+        showProjectToast("[Reflow 분할] 슬라이드가 위·아래 2장으로 분할되었습니다.");
+        return;
+      }
+    }
+
+    const headPart = fullText.slice(0, Math.max(0, cutIdx)).replace(/\s+$/, "");
+    const tailPart = fullText.slice(Math.max(0, cutIdx)).replace(/^\r?\n/, "");
+    const newSlideId = Date.now() + Math.floor(Math.random() * 10000);
+    const newSlide: SlideItem = {
+      ...curSlide,
+      id: newSlideId,
+      lyric_text: tailPart,
+    };
+    const nextSlides = [...targetDeck.slides];
+    nextSlides[idx] = { ...curSlide, lyric_text: headPart };
+    nextSlides.splice(idx + 1, 0, newSlide);
+    const nextDecks = decksRef.current.map((d) =>
+      d.id === deckId ? { ...d, slides: nextSlides } : d
+    );
+    decksRef.current = nextDecks;
+    setDecks(nextDecks);
+    window.setTimeout(() => {
+      const el = document.querySelector(
+        `textarea[data-reflow-slide-id="${newSlideId}"]`
+      ) as HTMLTextAreaElement | null;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(0, 0);
+      }
+    }, 25);
+    showProjectToast("[Reflow 분할] 커서 위치에서 새 슬라이드로 분할되었습니다.");
+  };
+
+  const handleReflowMergeWithPrevious = (deckId: string, slideId: number) => {
+    const targetDeck = decksRef.current.find((d) => d.id === deckId);
+    if (!targetDeck) return;
+    const idx = targetDeck.slides.findIndex((s) => s.id === slideId);
+    if (idx <= 0) return;
+    const prevSlide = targetDeck.slides[idx - 1];
+    const curSlide = targetDeck.slides[idx];
+    if (prevSlide.isVideoCue || curSlide.isVideoCue) {
+      showProjectToast("전면 영상 큐 슬라이드는 가사 슬라이드와 병합할 수 없습니다.");
+      return;
+    }
+    const prevText = prevSlide.lyric_text.replace(/\s+$/, "");
+    const curText = curSlide.lyric_text.replace(/^\s+/, "");
+    const joinOffset = prevText.length > 0 && curText.length > 0 ? prevText.length + 1 : prevText.length;
+    const mergedText =
+      prevText && curText ? `${prevText}\n${curText}` : prevText || curText;
+    const nextSlides = [...targetDeck.slides];
+    nextSlides[idx - 1] = { ...prevSlide, lyric_text: mergedText };
+    nextSlides.splice(idx, 1);
+    const nextDecks = decksRef.current.map((d) =>
+      d.id === deckId ? { ...d, slides: nextSlides } : d
+    );
+    decksRef.current = nextDecks;
+    setDecks(nextDecks);
+    if (activeSlideIdRef.current === curSlide.id) {
+      activeSlideIdRef.current = prevSlide.id;
+      setActiveSlideId(prevSlide.id);
+    }
+    window.setTimeout(() => {
+      const el = document.querySelector(
+        `textarea[data-reflow-slide-id="${prevSlide.id}"]`
+      ) as HTMLTextAreaElement | null;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(joinOffset, joinOffset);
+      }
+    }, 25);
+    showProjectToast("[Reflow 병합] 윗 슬라이드와 한 장으로 합쳐졌습니다.");
+  };
+
+  const handleReflowBatchLinesPerSlide = (
+    deckId: string,
+    linesPerSlide: 1 | 2 | 3
+  ) => {
+    const targetDeck = decksRef.current.find((d) => d.id === deckId);
+    if (!targetDeck) return;
+    const textSlides = targetDeck.slides.filter((s) => !s.isVideoCue);
+    const videoSlides = targetDeck.slides.filter((s) => s.isVideoCue);
+    if (textSlides.length === 0) return;
+
+    const combinedLines: { tag: string; line: string }[] = [];
+    for (const s of textSlides) {
+      const rawLines = s.lyric_text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+      for (const ln of rawLines) {
+        combinedLines.push({ tag: s.section_tag || "VERSE 1", line: ln });
+      }
+    }
+    if (combinedLines.length === 0) return;
+
+    const rebuilt: SlideItem[] = [];
+    const baseTs = Date.now();
+    let idxCounter = 0;
+    let cursor = 0;
+    while (cursor < combinedLines.length) {
+      const firstTag = combinedLines[cursor].tag;
+      const chunk: string[] = [combinedLines[cursor].line];
+      cursor += 1;
+      while (
+        chunk.length < linesPerSlide &&
+        cursor < combinedLines.length &&
+        combinedLines[cursor].tag === firstTag
+      ) {
+        chunk.push(combinedLines[cursor].line);
+        cursor += 1;
+      }
+      rebuilt.push({
+        id: baseTs + idxCounter++,
+        section_tag: firstTag,
+        lyric_text: chunk.join("\n"),
+      });
+    }
+
+    const finalSlides = [...rebuilt, ...videoSlides];
+    const nextDecks = decksRef.current.map((d) =>
+      d.id === deckId ? { ...d, slides: finalSlides } : d
+    );
+    decksRef.current = nextDecks;
+    setDecks(nextDecks);
+    showProjectToast(
+      `[Reflow 일괄 재분할] '${targetDeck.title}' 순서가 ${linesPerSlide}줄 기준 총 ${finalSlides.length}장으로 정리되었습니다 (Ctrl+Z 복원 가능).`
+    );
+  };
+
+  const renderEditCenterTab = () => {
+    const edDeck = activeDeck;
+    const edSlide =
+      (editSelectedSlideId !== null
+        ? edDeck.slides.find((s) => s.id === editSelectedSlideId)
+        : null) ||
+      (activeSlideId !== null
+        ? edDeck.slides.find((s) => s.id === activeSlideId)
+        : null) ||
+      edDeck.slides[0] ||
+      DEFAULT_SLIDE_DECKS[0].slides[0];
+    const edIdx = Math.max(
+      0,
+      edDeck.slides.findIndex((s) => s.id === edSlide.id)
+    );
+
+    const edCustomBg = edSlide.backgroundMediaId
+      ? mediaBin.find((m) => m.id === edSlide.backgroundMediaId) || null
+      : null;
+    const edSectionBg = edDeck.backgroundMediaId
+      ? mediaBin.find((m) => m.id === edDeck.backgroundMediaId) || null
+      : null;
+    const edActiveBg = activeMediaId
+      ? mediaBin.find((m) => m.id === activeMediaId) || null
+      : null;
+    const edEffectiveBg =
+      edCustomBg || edSectionBg || edActiveBg || mediaBin[0] || null;
+
+    const edSlideStyle = resolveSlideEffectiveStyle(edSlide, edDeck);
+    const inspectorStyle =
+      toolbarStyleScope === "slide"
+        ? edSlideStyle
+        : toolbarStyleScope === "global"
+          ? resolveSlideEffectiveStyle(null, null)
+          : resolveSlideEffectiveStyle(null, edDeck);
+
+    const inspectorPlatePreset = resolveSubtitlePlatePreset(
+      inspectorStyle.subtitlePlateId,
+      null,
+      customSubtitlePlates,
+      subtitlePlateImages,
+      imagePlateOpts
+    );
+
+    const applyInspectorPatch = (patch: SlideStylePatch) => {
+      if (toolbarStyleScope === "slide") {
+        handleSlideStylePatch(edSlide.id, patch, true);
+        flushPendingDecksPersist(true);
+      } else {
+        handleToolbarStylePatch(patch);
+      }
+    };
+
+    const edCanvasPayload: SlidePayload = {
+      id: edSlide.id,
+      section_tag: edSlide.section_tag,
+      lyric_text: edSlide.lyric_text,
+      font_size: edSlideStyle.fontSize,
+      transition_type: edSlideStyle.transitionType,
+      box_opacity: Number((edSlideStyle.boxOpacityPct / 100).toFixed(2)),
+      is_cleared: false,
+      is_live_edit: true,
+      sent_epoch_ms: 0,
+      position_align: edSlideStyle.positionAlign,
+      text_align: edSlideStyle.textAlign,
+      text_color: edSlideStyle.textColor,
+      box_style: edSlideStyle.boxStyle,
+      stroke_width: edSlideStyle.strokeWidth,
+      font_family: edSlideStyle.fontFamily,
+      transition_duration_sec: edSlideStyle.transitionDurationSec,
+      subtitle_plate_id: edSlideStyle.subtitlePlateId,
+      subtitle_watermark: edSlideStyle.subtitleWatermark,
+      subtitle_plate_custom_json: buildSubtitlePlateCustomJson(
+        edSlideStyle.subtitlePlateId,
+        customSubtitlePlates,
+        subtitlePlateImages,
+        imagePlateOpts
+      ),
+    };
+
+    const isThisSlideLive = activeSlideId === edSlide.id && !isTextCleared;
+
+    return (
+      <div className="left-column pro-edit-workspace-root">
+        {/* Clean Single-Line Edit Header: Order Meta + Actions */}
+        <div className="pro-edit-topbar">
+          <div className="pro-edit-topbar-left">
+            <select
+              className="compact-select"
+              style={{ height: "30px", width: "102px", fontWeight: 700 }}
+              value={edDeck.category}
+              onChange={(e) => handleUpdateDeckMeta("category", e.target.value)}
+              title="예배 순서 분류 변경"
+            >
+              <option value="찬양">찬양</option>
+              <option value="경배와 찬양">경배와 찬양</option>
+              <option value="기도">기도</option>
+              <option value="말씀">말씀</option>
+              <option value="광고">광고</option>
+              <option value="영상">영상</option>
+              <option value="특송">특송</option>
+            </select>
+
+            <input
+              type="text"
+              className="studio-input pro-edit-deck-title-input"
+              value={edDeck.title}
+              onChange={(e) => handleUpdateDeckMeta("title", e.target.value)}
+              placeholder="예배 순서 제목 입력"
+              title="예배 순서 제목 바로 수정"
+            />
+          </div>
+
+          <div className="pro-edit-topbar-right">
+            <button
+              type="button"
+              className="btn-pill"
+              disabled={undoCount === 0}
+              onClick={handleUndoDecks}
+              title="실행 취소 (Ctrl+Z)"
+            >
+              <StudioUndoSvg size={12} />
+            </button>
+            <button
+              type="button"
+              className="btn-pill"
+              disabled={redoCount === 0}
+              onClick={handleRedoDecks}
+              title="다시 실행 (Ctrl+Y)"
+            >
+              <StudioRedoSvg size={12} />
+            </button>
+            <button
+              type="button"
+              className="btn-pill"
+              onClick={() => openSlideEditorWindow(edSlide.id)}
+              title="듀얼 모니터 작업을 위해 독립 창으로 편집기 분리"
+            >
+              <span>독립 창</span>
+            </button>
+            <button
+              type="button"
+              className={`btn-pill ${isThisSlideLive ? "sage-accent" : ""}`}
+              onClick={() => activateSlideWithMediaCue(edSlide, edDeck)}
+              title="현재 편집 중인 이 슬라이드를 즉시 라이브 송출합니다"
+            >
+              <StudioPlaySvg size={11} />
+              <span>이 슬라이드 송출</span>
+            </button>
+            <button
+              type="button"
+              className="btn-pill"
+              onClick={() => setActiveMainTab("worship")}
+              title="편집을 마치고 송출 화면으로 돌아갑니다 (단축키: ESC)"
+            >
+              <StudioBackToSlidesSvg size={12} />
+              <span>송출 화면으로</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 3-Column ProPresenter Edit Body: Left Slide Rail | Center 16:9 Canvas + Text | Right Clean Inspector */}
+        <div className="pro-edit-body">
+          {/* Col 1: Left Slide Strip */}
+          <div className="pro-edit-slides-rail">
+            <div className="pro-edit-rail-header">
+              <span className="pro-edit-rail-title">
+                슬라이드 {edDeck.slides.length}
+              </span>
+              <div className="pro-edit-rail-header-btns">
+                <button
+                  type="button"
+                  className="mini-slot-btn pro-edit-rail-top-btn"
+                  onClick={() => {
+                    const newId =
+                      Date.now() + Math.floor(Math.random() * 1000);
+                    const newSlide: SlideItem = {
+                      id: newId,
+                      section_tag: `VERSE ${edDeck.slides.length + 1}`,
+                      lyric_text: "",
+                    };
+                    const nextDecks = decksRef.current.map((d) => {
+                      if (d.id !== edDeck.id) return d;
+                      const nextSlides = [...d.slides];
+                      nextSlides.splice(edIdx + 1, 0, newSlide);
+                      return { ...d, slides: nextSlides };
+                    });
+                    decksRef.current = nextDecks;
+                    setDecks(nextDecks);
+                    setEditSelectedSlideId(newId);
+                    setSelectedSlideIds([newId]);
+                  }}
+                  title="현재 슬라이드 아래에 새 슬라이드 추가"
+                >
+                  +추가
+                </button>
+                <button
+                  type="button"
+                  className="mini-slot-btn pro-edit-rail-top-btn"
+                  onClick={() => handleInsertBlankSlide(edDeck.id, edSlide.id)}
+                  title="여백/간주용 빈 슬라이드 추가"
+                >
+                  +여백
+                </button>
+              </div>
+            </div>
+
+            <div className="pro-edit-rail-list">
+              {edDeck.slides.map((sItem, sIdx) => {
+                const isSelected = sItem.id === edSlide.id;
+                const isLiveOnAir =
+                  activeSlideId === sItem.id && !isTextCleared;
+                const railCustomBg = sItem.backgroundMediaId
+                  ? mediaBin.find((m) => m.id === sItem.backgroundMediaId) ||
+                    null
+                  : null;
+                const railEffBg =
+                  railCustomBg || edSectionBg || edActiveBg || mediaBin[0] || null;
+                return (
+                  <button
+                    key={sItem.id}
+                    type="button"
+                    className={`pro-edit-rail-item ${
+                      isSelected ? "is-selected" : ""
+                    }`}
+                    onClick={() => {
+                      setEditSelectedSlideId(sItem.id);
+                      setSelectedSlideIds([sItem.id]);
+                    }}
+                  >
+                    <div className="pro-edit-rail-item-top">
+                      <span className="pro-edit-rail-num">{sIdx + 1}</span>
+                      <span className="pro-edit-rail-tag">
+                        {formatSlideSectionBadgeLabel(sItem.section_tag, sIdx)}
+                      </span>
+                      {isLiveOnAir && (
+                        <span
+                          className="on-air-red-dot is-active"
+                          style={{ marginLeft: "auto" }}
+                          title="현재 라이브 송출 중"
+                        />
+                      )}
+                    </div>
+                    <div className="pro-edit-rail-item-text">
+                      {sItem.isVideoCue
+                        ? `[영상] ${sItem.videoCueTitle || edDeck.title}`
+                        : sItem.lyric_text.trim()
+                          ? sItem.lyric_text.replace(/\r?\n/g, " / ")
+                          : "(빈 슬라이드)"}
+                    </div>
+                    {railEffBg && (
+                      <div className="pro-edit-rail-item-bg">
+                        <span
+                          className={`pro-edit-rail-bg-dot ${
+                            railCustomBg ? "is-custom" : ""
+                          }`}
+                        />
+                        <span className="pro-edit-rail-bg-label">
+                          {stripMediaFileExt(railEffBg.name)}
+                        </span>
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pro-edit-rail-footer">
+              <button
+                type="button"
+                className="mini-slot-btn"
+                onClick={(e) => handleDuplicateSlide(edSlide, e)}
+                title="선택 슬라이드 복제"
+              >
+                복제
+              </button>
+              <button
+                type="button"
+                className="mini-slot-btn"
+                disabled={edIdx <= 0}
+                onClick={(e) => handleMoveSlideStep(edSlide.id, -1, e)}
+                title="위로 이동"
+              >
+                위로
+              </button>
+              <button
+                type="button"
+                className="mini-slot-btn"
+                disabled={edIdx >= edDeck.slides.length - 1}
+                onClick={(e) => handleMoveSlideStep(edSlide.id, 1, e)}
+                title="아래로 이동"
+              >
+                아래로
+              </button>
+              <button
+                type="button"
+                className="mini-slot-btn is-danger-slot"
+                disabled={edDeck.slides.length <= 1}
+                onClick={(e) => {
+                  if (edDeck.slides.length <= 1) return;
+                  const fallback =
+                    edDeck.slides[edIdx + 1] || edDeck.slides[edIdx - 1];
+                  handleDeleteSlide(edSlide.id, e);
+                  if (fallback) {
+                    setEditSelectedSlideId(fallback.id);
+                  }
+                }}
+                title="이 슬라이드 삭제"
+              >
+                삭제
+              </button>
+            </div>
+          </div>
+
+          {/* Col 2: Large 16:9 Live WYSIWYG Canvas + Clean Text Editor */}
+          <div className="pro-edit-stage-col">
+            <div className="pro-edit-canvas-mat">
+              <div
+                ref={editCanvasPreviewRef}
+                className="preview-16-9 pro-edit-canvas-16-9"
+              >
+                <div style={{ position: "absolute", inset: 0, zIndex: 0 }}>
+                  <VisualMediaCueThumb
+                    media={edEffectiveBg}
+                    width={640}
+                    height={360}
+                    className="slide-bg-visual-thumb"
+                  />
+                </div>
+                <LivePreviewMediaLayer
+                  mediaKind={edEffectiveBg?.mediaKind || "preset"}
+                  mediaUrl={edEffectiveBg?.url || null}
+                  presetClass={edEffectiveBg?.presetTheme || null}
+                  playbackRate={videoPlaybackRate}
+                />
+                <ProportionalSubtitleStage
+                  slide={edCanvasPayload}
+                  stageWidth={editCanvasStageWidth}
+                />
+              </div>
+            </div>
+
+            <div className="pro-edit-text-panel">
+              <div className="pro-edit-text-toolbar">
+                <div className="pro-edit-tag-group">
+                  <span className="pro-seq-badge">#{edIdx + 1}</span>
+                  <span className="pro-edit-field-label">구간</span>
+                  <input
+                    type="text"
+                    className="studio-input pro-edit-tag-input"
+                    value={edSlide.section_tag}
+                    onChange={(e) =>
+                      handleSlideFieldChange(
+                        edSlide.id,
+                        "section_tag",
+                        e.target.value
+                      )
+                    }
+                    placeholder="예: 1절, 후렴"
+                  />
+                  <div className="pro-edit-quick-tags">
+                    {["1절", "2절", "3절", "후렴", "브릿지", "간주"].map(
+                      (tagLabel) => (
+                        <button
+                          key={tagLabel}
+                          type="button"
+                          className={`pro-quick-tag-chip ${
+                            edSlide.section_tag.trim() === tagLabel
+                              ? "is-active"
+                              : ""
+                          }`}
+                          onClick={() =>
+                            handleSlideFieldChange(
+                              edSlide.id,
+                              "section_tag",
+                              tagLabel
+                            )
+                          }
+                        >
+                          {tagLabel}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span className="pro-line-count-pill">
+                    {edSlide.lyric_text.trim()
+                      ? `${edSlide.lyric_text.split(/\r?\n/).length}줄`
+                      : "여백 슬라이드"}
+                  </span>
+                  {isThisSlideLive && (
+                    <span className="slide-live-status-badge">
+                      <span className="slide-live-status-dot" />
+                      <span>LIVE 송출 중</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {edSlide.isVideoCue ? (
+                <div className="reflow-video-cue-note">
+                  전면 유성 동영상 슬라이드: {edSlide.videoCueTitle || edDeck.title}
+                </div>
+              ) : (
+                <textarea
+                  className="studio-textarea pro-edit-lyric-textarea"
+                  style={{
+                    fontFamily: formatCssFontFamilyStack(
+                      edSlideStyle.fontFamily
+                    ),
+                  }}
+                  value={edSlide.lyric_text}
+                  onChange={(e) =>
+                    handleSlideFieldChange(
+                      edSlide.id,
+                      "lyric_text",
+                      e.target.value
+                    )
+                  }
+                  placeholder="슬라이드에 표시할 가사 또는 말씀 자막을 입력하세요 (비워두면 배경만 보이는 여백 슬라이드가 됩니다)"
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Col 3: ProPresenter 7 Style Tabbed Right Property Inspector */}
+          <div className="pro-edit-inspector-col">
+            {/* Pinned Scope Selector */}
+            <div className="pro-inspector-section is-pinned-scope">
+              <div className="pro-inspector-sec-head">
+                <span className="pro-inspector-sec-title">스타일 적용 범위</span>
+                <button
+                  type="button"
+                  className="mini-slot-btn broadcast-scope-cycle-btn"
+                  style={{ height: "24px", padding: "0 8px", fontSize: "11.5px" }}
+                  onClick={() =>
+                    setToolbarStyleScope((prev) =>
+                      prev === "global"
+                        ? "deck"
+                        : prev === "deck"
+                          ? "slide"
+                          : "global"
+                    )
+                  }
+                >
+                  범위 전환
+                </button>
+              </div>
+              <div
+                className="segmented-group pro-inspector-seg-3"
+              >
+                <button
+                  type="button"
+                  className={`seg-btn ${
+                    toolbarStyleScope === "global" ? "is-selected" : ""
+                  }`}
+                  onClick={() => setToolbarStyleScope("global")}
+                >
+                  전체 기본
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${
+                    toolbarStyleScope === "deck" ? "is-selected" : ""
+                  }`}
+                  onClick={() => setToolbarStyleScope("deck")}
+                >
+                  현재 순서
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${
+                    toolbarStyleScope === "slide" ? "is-selected" : ""
+                  }`}
+                  onClick={() => setToolbarStyleScope("slide")}
+                >
+                  이 슬라이드
+                </button>
+              </div>
+              <span className="pro-inspector-hint">
+                {toolbarStyleScope === "global"
+                  ? "예배 모든 순서의 기본 자막 스타일을 변경합니다."
+                  : toolbarStyleScope === "deck"
+                    ? `'${edDeck.title}' 순서에만 스타일을 적용합니다.`
+                    : `#${edIdx + 1} 슬라이드 한 장에만 개별 적용합니다.`}
+              </span>
+            </div>
+
+            {/* ProPresenter Sub-Tab Bar: 글자 · 정렬 | 자막배경 · 미디어 */}
+            <div className="pro-inspector-subtabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={editInspectorTab === "text"}
+                className={`pro-inspector-subtab-btn ${
+                  editInspectorTab === "text" ? "is-active" : ""
+                }`}
+                onClick={() => setEditInspectorTab("text")}
+              >
+                글자 · 정렬
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={editInspectorTab === "media"}
+                className={`pro-inspector-subtab-btn ${
+                  editInspectorTab === "media" ? "is-active" : ""
+                }`}
+                onClick={() => setEditInspectorTab("media")}
+              >
+                자막배경 · 미디어
+              </button>
+            </div>
+
+            {editInspectorTab === "text" ? (
+              <div className="pro-inspector-section is-spacious-tab">
+                <div className="pro-inspector-sec-head">
+                  <span className="pro-inspector-sec-title">글꼴 및 크기</span>
+                  <label
+                    className="mini-slot-btn"
+                    style={{ height: "25px", padding: "0 8px", cursor: "pointer" }}
+                    title="내 PC 폰트(.ttf, .otf, .woff, .woff2) 추가"
+                  >
+                    <span>+ 내 PC 폰트</span>
+                    <input
+                      type="file"
+                      accept=".ttf,.otf,.woff,.woff2"
+                      onChange={(e) =>
+                        handleImportFontFile(
+                          e,
+                          toolbarStyleScope === "slide" ? edSlide.id : undefined
+                        )
+                      }
+                      style={{ display: "none" }}
+                    />
+                  </label>
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <select
+                    className="compact-select toolbar-font-select pro-inspector-full-select"
+                    value={inspectorStyle.fontFamily}
+                    onChange={(e) =>
+                      applyInspectorPatch({ fontFamily: e.target.value })
+                    }
+                  >
+                    {!allFontOptions.some(
+                      (f) => f.id === inspectorStyle.fontFamily
+                    ) && (
+                      <option value={inspectorStyle.fontFamily}>
+                        {extractPrimaryFontDisplayName(
+                          inspectorStyle.fontFamily
+                        )}
+                      </option>
+                    )}
+                    {allFontOptions.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <div className="pro-inspector-field-top">
+                    <span className="pro-inspector-field-name">
+                      글자 크기
+                    </span>
+                    <span className="pro-inspector-field-val">
+                      {inspectorStyle.fontSize}px
+                    </span>
+                  </div>
+                  <div className="pro-inspector-row">
+                    <input
+                      type="range"
+                      style={{ flex: 1, minWidth: 0 }}
+                      min={20}
+                      max={96}
+                      value={inspectorStyle.fontSize}
+                      onChange={(e) =>
+                        applyInspectorPatch({
+                          fontSize: Number(e.target.value),
+                        })
+                      }
+                    />
+                    <div className="broadcast-size-stepper">
+                      <button
+                        type="button"
+                        className="broadcast-step-btn"
+                        onClick={() =>
+                          applyInspectorPatch({
+                            fontSize: Math.max(20, inspectorStyle.fontSize - 2),
+                          })
+                        }
+                      >
+                        -
+                      </button>
+                      <button
+                        type="button"
+                        className="broadcast-step-btn"
+                        onClick={() =>
+                          applyInspectorPatch({
+                            fontSize: Math.min(96, inspectorStyle.fontSize + 2),
+                          })
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                  <div className="pro-inspector-preset-grid-4">
+                    {[42, 50, 58, 68].map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        className={`mini-slot-btn ${
+                          inspectorStyle.fontSize === sz ? "primary" : ""
+                        }`}
+                        onClick={() => applyInspectorPatch({ fontSize: sz })}
+                      >
+                        {sz}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <span className="pro-inspector-field-name">가로 정렬</span>
+                  <div className="segmented-group pro-inspector-seg-3">
+                    {(
+                      [
+                        { id: "left", label: "좌측" },
+                        { id: "center", label: "중앙" },
+                        { id: "right", label: "우측" },
+                      ] as const
+                    ).map((al) => (
+                      <button
+                        key={al.id}
+                        type="button"
+                        className={`seg-btn ${
+                          inspectorStyle.textAlign === al.id
+                            ? "is-selected"
+                            : ""
+                        }`}
+                        onClick={() =>
+                          applyInspectorPatch({ textAlign: al.id })
+                        }
+                      >
+                        {al.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <span className="pro-inspector-field-name">화면 세로 위치</span>
+                  <div className="segmented-group pro-inspector-seg-3">
+                    {(
+                      [
+                        { id: "bottom", label: "하단 (자막바)" },
+                        { id: "center", label: "중앙" },
+                        { id: "top", label: "상단" },
+                      ] as const
+                    ).map((pos) => (
+                      <button
+                        key={pos.id}
+                        type="button"
+                        className={`seg-btn ${
+                          inspectorStyle.positionAlign === pos.id
+                            ? "is-selected"
+                            : ""
+                        }`}
+                        onClick={() =>
+                          applyInspectorPatch({ positionAlign: pos.id })
+                        }
+                      >
+                        {pos.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <span className="pro-inspector-field-name">글자 색상</span>
+                  <div className="color-swatch-group pro-inspector-swatch-group">
+                    {TEXT_COLOR_SWATCHES.map((sw) => (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        className={`swatch-dot ${
+                          inspectorStyle.textColor === sw.hex
+                            ? "is-selected"
+                            : ""
+                        }`}
+                        style={{ backgroundColor: sw.hex }}
+                        title={sw.label}
+                        onClick={() =>
+                          applyInspectorPatch({ textColor: sw.hex })
+                        }
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <span className="pro-inspector-field-name">글자 외곽선</span>
+                  <div className="segmented-group pro-inspector-seg-3">
+                    {(
+                      [
+                        { val: 0, label: "없음" },
+                        { val: 1.5, label: "기본" },
+                        { val: 2.6, label: "굵게" },
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.val}
+                        type="button"
+                        className={`seg-btn ${
+                          Math.abs(
+                            (inspectorStyle.strokeWidth ?? 1.5) - st.val
+                          ) < 0.2
+                            ? "is-selected"
+                            : ""
+                        }`}
+                        onClick={() =>
+                          applyInspectorPatch({ strokeWidth: st.val })
+                        }
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="pro-inspector-section is-spacious-tab">
+                <div className="pro-inspector-sec-head">
+                  <span className="pro-inspector-sec-title">자막배경 디자인</span>
+                  <button
+                    type="button"
+                    className="mini-slot-btn"
+                    style={{ height: "25px", padding: "0 9px", fontSize: "11.5px" }}
+                    onClick={() =>
+                      openSubtitlePlateStudio(
+                        "presets",
+                        toolbarStyleScope === "slide" ? edSlide.id : null,
+                        edDeck.id
+                      )
+                    }
+                  >
+                    자막배경 갤러리
+                  </button>
+                </div>
+
+                <div
+                  className="segmented-group"
+                  style={{
+                    width: "100%",
+                    display: "grid",
+                    gridTemplateColumns: "1.25fr 1fr 1fr 1fr",
+                  }}
+                >
+                  <button
+                    type="button"
+                    className={`seg-btn ${
+                      inspectorPlatePreset ? "is-selected" : ""
+                    }`}
+                    onClick={() =>
+                      openSubtitlePlateStudio(
+                        "presets",
+                        toolbarStyleScope === "slide" ? edSlide.id : null,
+                        edDeck.id
+                      )
+                    }
+                    title="방송급 디자이너 자막배경 선택"
+                  >
+                    {inspectorPlatePreset
+                      ? inspectorPlatePreset.shortName
+                      : "디자인 바"}
+                  </button>
+                  {(
+                    [
+                      { id: "full-bar", label: "와이드" },
+                      { id: "rounded", label: "박스" },
+                      { id: "none", label: "투명" },
+                    ] as const
+                  ).map((bs) => (
+                    <button
+                      key={bs.id}
+                      type="button"
+                      className={`seg-btn ${
+                        !inspectorStyle.subtitlePlateId &&
+                        inspectorStyle.boxStyle === bs.id
+                          ? "is-selected"
+                          : ""
+                      }`}
+                      onClick={() =>
+                        handleApplySubtitlePlateChoice(null, {
+                          scope: toolbarStyleScope,
+                          targetDeckId: edDeck.id,
+                          targetSlideId: edSlide.id,
+                          classicBoxStyle: bs.id,
+                          silentToast: true,
+                        })
+                      }
+                    >
+                      {bs.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <div className="pro-inspector-field-top">
+                    <span className="pro-inspector-field-name">
+                      자막배경 농도
+                    </span>
+                    <span className="pro-inspector-field-val">
+                      {inspectorStyle.boxOpacityPct}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    style={{ width: "100%" }}
+                    min={0}
+                    max={100}
+                    value={inspectorStyle.boxOpacityPct}
+                    onChange={(e) =>
+                      applyInspectorPatch({
+                        boxOpacityPct: Number(e.target.value),
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <span className="pro-inspector-field-name">
+                    슬라이드 전환 효과
+                  </span>
+                  <div className="pro-inspector-row">
+                    <select
+                      className="compact-select toolbar-transition-select"
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        maxWidth: "none",
+                        height: "32px",
+                      }}
+                      value={inspectorStyle.transitionType}
+                      onChange={(e) =>
+                        applyInspectorPatch({ transitionType: e.target.value })
+                      }
+                    >
+                      {TRANSITION_OPTIONS.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label.replace(/^전환\s*·\s*/, "")}
+                        </option>
+                      ))}
+                    </select>
+                    {inspectorStyle.transitionType !== "cut" && (
+                      <select
+                        className="compact-select"
+                        style={{
+                          width: "76px",
+                          flexShrink: 0,
+                          height: "32px",
+                          padding: "0 6px",
+                        }}
+                        value={Number(
+                          (
+                            inspectorStyle.transitionDurationSec ?? 0.35
+                          ).toFixed(2)
+                        )}
+                        onChange={(e) => {
+                          const sec = Number(e.target.value);
+                          setTransitionDurationSec(sec);
+                          applyInspectorPatch({ transitionDurationSec: sec });
+                        }}
+                      >
+                        <option value={0.2}>0.2초</option>
+                        <option value={0.35}>0.35초</option>
+                        <option value={0.5}>0.5초</option>
+                        <option value={0.8}>0.8초</option>
+                        <option value={1.2}>1.2초</option>
+                      </select>
+                    )}
+                  </div>
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <span className="pro-inspector-field-name">
+                    현재 순서 기본 배경
+                  </span>
+                  <div className="pro-inspector-row">
+                    <VisualMediaCueThumb
+                      media={edSectionBg || edActiveBg || mediaBin[0] || null}
+                      width={34}
+                      height={19}
+                      className="section-bg-visual-box"
+                    />
+                    <select
+                      className="compact-select"
+                      style={{ flex: 1, minWidth: 0, height: "32px" }}
+                      value={edDeck.backgroundMediaId || ""}
+                      onChange={(e) =>
+                        handleAssignDeckBackground(
+                          edDeck.id,
+                          e.target.value || null
+                        )
+                      }
+                    >
+                      <option value="">이전 배경 유지</option>
+                      {mediaBin.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {stripMediaFileExt(m.name)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <span className="pro-inspector-field-name">
+                    이 슬라이드 개별 배경
+                  </span>
+                  <div className="pro-inspector-row">
+                    <VisualMediaCueThumb
+                      media={edEffectiveBg}
+                      width={34}
+                      height={19}
+                      className="section-bg-visual-box"
+                    />
+                    <select
+                      className="compact-select"
+                      style={{ flex: 1, minWidth: 0, height: "32px" }}
+                      value={edSlide.backgroundMediaId || ""}
+                      onChange={(e) =>
+                        handleAssignSlideBackground(
+                          edDeck.id,
+                          edSlide.id,
+                          e.target.value || null
+                        )
+                      }
+                    >
+                      <option value="">순서 배경 따름</option>
+                      {mediaBin.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {stripMediaFileExt(m.name)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <span className="pro-inspector-field-name">
+                    배경 동영상 재생 속도
+                  </span>
+                  <select
+                    className="compact-select pro-inspector-full-select"
+                    value={Number(videoPlaybackRate.toFixed(2))}
+                    onChange={(e) =>
+                      sendVideoTransportCommand(
+                        "set_playback_rate",
+                        Number(e.target.value)
+                      )
+                    }
+                    title="배경 동영상 실시간 재생 속도 (미리보기 및 전체 송출 화면 동기화)"
+                  >
+                    <option value={0.5}>0.5x (느리게 · 묵상)</option>
+                    <option value={0.75}>0.75x (차분하게)</option>
+                    <option value={1}>1.0x (기본 속도)</option>
+                    <option value={1.25}>1.25x (조금 빠르게)</option>
+                    <option value={1.5}>1.5x (빠르게)</option>
+                    <option value={2}>2.0x (2배속)</option>
+                  </select>
+                </div>
+
+                <div className="pro-inspector-field-block">
+                  <span className="pro-inspector-field-name">
+                    슬라이드 자동 넘김
+                  </span>
+                  <select
+                    className="compact-select pro-inspector-full-select"
+                    value={autoAdvanceSec}
+                    onChange={(e) =>
+                      setAutoAdvanceSec(Number(e.target.value) || 0)
+                    }
+                  >
+                    <option value={0}>수동 송출 (꺼짐)</option>
+                    <option value={3}>3초마다 자동 넘김</option>
+                    <option value={5}>5초마다 자동 넘김</option>
+                    <option value={7}>7초마다 자동 넘김</option>
+                    <option value={10}>10초마다 자동 넘김</option>
+                    <option value={15}>15초마다 자동 넘김</option>
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderReflowCenterTab = () => {
+    const deckBgItem = mediaBin.find(
+      (m) => m.id === activeDeck.backgroundMediaId
+    );
+    const activeGlobalBgItem = activeMediaId
+      ? mediaBin.find((m) => m.id === activeMediaId) || null
+      : null;
+
+    return (
+      <div className="left-column reflow-center-tab-root">
+        <div className="reflow-topbar">
+          <div className="reflow-topbar-left">
+            <span className="pro-cat-badge cat-praise">연속 편집</span>
+            <select
+              className="compact-select reflow-deck-select"
+              value={activeDeck.id}
+              onChange={(e) => setActiveDeckId(e.target.value)}
+              title="편집할 예배 순서 선택 (좌측 순서 리스트를 클릭해도 즉시 전환됩니다)"
+            >
+              {decks.map((d, idx) => (
+                <option key={d.id} value={d.id}>
+                  {String(idx + 1).padStart(2, "0")}. [{d.category}] {d.title} (
+                  {d.slides.length}장)
+                </option>
+              ))}
+            </select>
+
+            <div
+              className="segmented-group"
+              title="현재 순서 전체 줄 수를 선택한 기준으로 일괄 재분할합니다"
+            >
+              {([1, 2, 3] as const).map((cnt) => (
+                <button
+                  key={cnt}
+                  type="button"
+                  className="seg-btn"
+                  onClick={() =>
+                    handleReflowBatchLinesPerSlide(activeDeck.id, cnt)
+                  }
+                >
+                  {cnt}줄 정렬
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className="btn-pill"
+              onClick={() => {
+                const newId = Date.now() + Math.floor(Math.random() * 10000);
+                const newSlide: SlideItem = {
+                  id: newId,
+                  section_tag: `VERSE ${activeDeck.slides.length + 1}`,
+                  lyric_text: "",
+                };
+                const nextDecks = decksRef.current.map((d) =>
+                  d.id === activeDeck.id
+                    ? { ...d, slides: [...d.slides, newSlide] }
+                    : d
+                );
+                decksRef.current = nextDecks;
+                setDecks(nextDecks);
+                window.setTimeout(() => {
+                  const el = document.querySelector(
+                    `textarea[data-reflow-slide-id="${newId}"]`
+                  ) as HTMLTextAreaElement | null;
+                  if (el) el.focus();
+                }, 25);
+              }}
+            >
+              + 슬라이드 추가
+            </button>
+          </div>
+
+          <div className="reflow-topbar-right">
+            <button
+              type="button"
+              className="btn-pill"
+              disabled={undoCount === 0}
+              onClick={handleUndoDecks}
+              title="실행 취소 (Ctrl+Z)"
+            >
+              <StudioUndoSvg size={12} />
+              <span>취소</span>
+            </button>
+
+            <button
+              type="button"
+              className={`btn-pill ${reflowLiveSync ? "is-neutral-active" : ""}`}
+              onClick={() => setReflowLiveSync((v) => !v)}
+              title="켜면 현재 송출 중인 슬라이드의 텍스트를 타이핑할 때 실시간 화면에도 즉시 반영합니다"
+            >
+              <span>실시간 반영 {reflowLiveSync ? "ON" : "OFF"}</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn-pill"
+              onClick={() => setActiveMainTab("worship")}
+            >
+              <StudioBackToSlidesSvg size={12} />
+              <span>송출 화면으로</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="reflow-shortcut-strip">
+          <span>
+            빠른 편집 단축키: 입력창에서 <strong>Ctrl + Enter</strong> 커서 위치 슬라이드 분할 &nbsp;·&nbsp; 첫 글자 앞 <strong>Backspace</strong> 윗 슬라이드와 병합
+          </span>
+          <span>총 {activeDeck.slides.length}장</span>
+        </div>
+
+        <div className="reflow-split-body">
+          {/* Left Pane: ProPresenter Side-by-Side Gutter + Script Stream */}
+          <div className="reflow-script-pane">
+            {activeDeck.slides.map((slide, sIdx) => {
+              const isLive = activeSlideId === slide.id && !isTextCleared;
+              const tagClass = getTagPastelClass(slide.section_tag);
+              const lineCount = slide.lyric_text.trim()
+                ? slide.lyric_text.split(/\r?\n/).length
+                : 0;
+              return (
+                <div
+                  key={slide.id}
+                  className={`reflow-slide-block reflow-pro-row ${
+                    isLive ? "is-live" : ""
+                  }`}
+                >
+                  {/* Left Gutter: Visible Number, Section Tag & Live Send */}
+                  <div className="reflow-pro-gutter">
+                    <div className="reflow-pro-gutter-top">
+                      <span className="pro-seq-badge">#{sIdx + 1}</span>
+                      <span className={`slide-tag-badge ${tagClass}`}>
+                        {formatSlideSectionBadgeLabel(slide.section_tag, sIdx)}
+                      </span>
+                    </div>
+
+                    <input
+                      type="text"
+                      className="studio-input reflow-tag-input"
+                      value={slide.section_tag}
+                      onChange={(e) =>
+                        handleReflowSlideUpdate(
+                          activeDeck.id,
+                          slide.id,
+                          "section_tag",
+                          e.target.value
+                        )
+                      }
+                      placeholder="구간명 (예: 1절)"
+                      title="구간 태그 수정"
+                    />
+
+                    <button
+                      type="button"
+                      className={`mini-slot-btn reflow-gutter-send-btn ${
+                        isLive ? "primary" : ""
+                      }`}
+                      onClick={() =>
+                        activateSlideWithMediaCue(slide, activeDeck)
+                      }
+                      title="이 슬라이드를 즉시 라이브 송출합니다"
+                    >
+                      <StudioPlaySvg size={10} />
+                      <span>{isLive ? "송출 중" : "이 장 송출"}</span>
+                    </button>
+                  </div>
+
+                  {/* Right Main Script Editor + Clean Action Strip */}
+                  <div className="reflow-pro-editor-col">
+                    {slide.isVideoCue ? (
+                      <div className="reflow-video-cue-note">
+                        [전면 동영상 큐]{" "}
+                        {slide.videoCueTitle || activeDeck.title}
+                      </div>
+                    ) : (
+                      <textarea
+                        data-reflow-slide-id={slide.id}
+                        className="studio-textarea reflow-lyric-textarea"
+                        rows={Math.max(2, Math.min(7, lineCount || 2))}
+                        value={slide.lyric_text}
+                        onChange={(e) =>
+                          handleReflowSlideUpdate(
+                            activeDeck.id,
+                            slide.id,
+                            "lyric_text",
+                            e.target.value
+                          )
+                        }
+                        onKeyDown={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                            e.preventDefault();
+                            handleReflowSplitSlideAtPos(
+                              activeDeck.id,
+                              slide.id,
+                              e.currentTarget.selectionStart
+                            );
+                            return;
+                          }
+                          if (
+                            e.key === "Backspace" &&
+                            sIdx > 0 &&
+                            ((e.altKey && !e.shiftKey) ||
+                              (e.currentTarget.selectionStart === 0 &&
+                                e.currentTarget.selectionEnd === 0))
+                          ) {
+                            e.preventDefault();
+                            handleReflowMergeWithPrevious(
+                              activeDeck.id,
+                              slide.id
+                            );
+                          }
+                        }}
+                        placeholder="가사 또는 설교 자막을 입력하세요 (비워두면 배경만 송출되는 여백 슬라이드)"
+                      />
+                    )}
+
+                    <div className="reflow-pro-editor-footer">
+                      <span className="pro-line-count-pill">
+                        {slide.isVideoCue
+                          ? "전면 영상"
+                          : lineCount > 0
+                            ? `${lineCount}줄`
+                            : "여백 슬라이드"}
+                      </span>
+                      <div className="reflow-block-actions">
+                        {!slide.isVideoCue && (
+                          <button
+                            type="button"
+                            className="mini-slot-btn"
+                            onClick={() =>
+                              handleReflowSplitSlideAtPos(
+                                activeDeck.id,
+                                slide.id
+                              )
+                            }
+                            title="커서 위치(또는 줄 절반)에서 두 장으로 나눕니다 (Ctrl+Enter)"
+                          >
+                            커서 분할
+                          </button>
+                        )}
+                        {sIdx > 0 && !slide.isVideoCue && (
+                          <button
+                            type="button"
+                            className="mini-slot-btn"
+                            onClick={() =>
+                              handleReflowMergeWithPrevious(
+                                activeDeck.id,
+                                slide.id
+                              )
+                            }
+                            title="윗 슬라이드 끝으로 이 가사를 합칩니다"
+                          >
+                            위와 병합
+                          </button>
+                        )}
+                        {activeDeck.slides.length > 1 && (
+                          <button
+                            type="button"
+                            className="mini-slot-btn"
+                            onClick={(e) => handleDeleteSlide(slide.id, e)}
+                            title="이 슬라이드 삭제"
+                          >
+                            삭제
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Right Sub-Pane: 16:9 Live Slide Preview Strip */}
+          <div className="reflow-preview-pane">
+            <div className="reflow-preview-pane-header">
+              <span>16:9 슬라이드 미리보기 ({activeDeck.slides.length}장)</span>
+            </div>
+            <div className="reflow-preview-cards-scroll">
+              {activeDeck.slides.map((slide, sIdx) => {
+                const isLive = activeSlideId === slide.id && !isTextCleared;
+                const slideCustomBg = slide.backgroundMediaId
+                  ? mediaBin.find((m) => m.id === slide.backgroundMediaId) ||
+                    null
+                  : null;
+                const effectiveBg =
+                  slideCustomBg ||
+                  deckBgItem ||
+                  activeGlobalBgItem ||
+                  mediaBin[0] ||
+                  null;
+                const tagClass = getTagPastelClass(slide.section_tag);
+                return (
+                  <div
+                    key={`reflow-prev-${slide.id}`}
+                    className={`slide-card reflow-16-9-card ${
+                      isLive ? "is-active" : ""
+                    }`}
+                    onClick={() => activateSlideWithMediaCue(slide, activeDeck)}
+                    title="클릭하면 이 슬라이드를 즉시 송출합니다"
+                  >
+                    <div className="slide-bg-cue-strip is-lyric-underlay">
+                      <VisualMediaCueThumb
+                        media={effectiveBg}
+                        width={260}
+                        height={146}
+                        className="slide-bg-visual-thumb"
+                      />
+                    </div>
+                    <div className="slide-card-header">
+                      <div className="slide-card-header-left">
+                        <span className="pro-seq-badge">#{sIdx + 1}</span>
+                        <span className={`slide-tag-badge ${tagClass}`}>
+                          {formatSlideSectionBadgeLabel(
+                            slide.section_tag,
+                            sIdx
+                          )}
+                        </span>
+                      </div>
+                      {isLive && (
+                        <span className="slide-live-status-badge">
+                          <span className="slide-live-status-dot" />
+                          <span>LIVE</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="slide-lyric-preview">
+                      {slide.isVideoCue ? (
+                        <span className="mono-tag">
+                          [전면 영상] {slide.videoCueTitle || activeDeck.title}
+                        </span>
+                      ) : slide.lyric_text.trim() ? (
+                        <span className="slide-lyric-balanced-text">
+                          {slide.lyric_text.split(/\r?\n/).map((ln, lIdx) => (
+                            <span key={lIdx} className="slide-lyric-line">
+                              {ln || "\u00A0"}
+                            </span>
+                          ))}
+                        </span>
+                      ) : (
+                        <span className="mono-tag">[여백 슬라이드]</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const renderUpdateCenterTab = () => {
     const effectiveRepo =
       (appUpdateStatus.github_repo && appUpdateStatus.github_repo.trim()) ||
       DEFAULT_GITHUB_UPDATE_REPO;
     const currentVer = appUpdateStatus.current_version || "0.1.0";
     const isNsisMode = appUpdateStatus.install_mode === "nsis";
-    const latestReleasePageUrl =
-      updateCheckResult?.html_url &&
-      updateCheckResult.html_url.startsWith("https://")
-        ? `https://github.com/${effectiveRepo}/releases/latest`
-        : `https://github.com/${effectiveRepo}/releases/latest`;
     const isCurrentlyOnAir =
       (!isTextCleared && Boolean(currentLiveSlide)) ||
       (activePlaybackRole === "foreground" && activeMediaKind === "video");
@@ -22234,10 +24030,6 @@ function MainOperatorConsole({
               updateCheckResult.setup_size_bytes
           )
       : "";
-    const setupMbText = formatBytesToMbText(updateCheckResult?.setup_size_bytes);
-    const portableMbText = formatBytesToMbText(
-      updateCheckResult?.portable_size_bytes
-    );
     const formattedPubDate = formatKoreanReleaseDate(
       updateCheckResult?.published_at
     );
@@ -22269,7 +24061,7 @@ function MainOperatorConsole({
             </button>
             <button
               type="button"
-              className="btn-pill primary-indigo"
+              className="btn-pill"
               onClick={() => setActiveMainTab("worship")}
               title="예배 순서 슬라이드 작업 화면으로 돌아갑니다"
             >
@@ -22464,7 +24256,7 @@ function MainOperatorConsole({
                   <div className="update-action-btn-row">
                     <button
                       type="button"
-                      className="btn-pill primary-indigo"
+                      className="btn-pill"
                       style={{ height: "32px", padding: "0 14px", fontSize: "11.5px" }}
                       disabled={isCheckingUpdate}
                       onClick={() => void handleManualCheckForUpdate(false)}
@@ -22542,152 +24334,6 @@ function MainOperatorConsole({
                     ? updateCheckResult.release_notes.trim()
                     : "기능 개선 및 예배 자막·유성 영상 송출 안정성 패치가 포함되어 있습니다."
                   : `상단 [최신 버전 확인] 버튼을 누르면 GitHub 저장소(${effectiveRepo})에 등록된 최신 패치 내역이 표시됩니다.`}
-              </div>
-            </section>
-
-            {/* Card 3: GitHub 프로그램 다운로드 공유 및 데이터 보존 안내 */}
-            <section className="update-studio-card">
-              <div className="update-studio-card-header">
-                <div className="update-studio-card-title-group">
-                  <span className="update-studio-card-title">
-                    GitHub 프로그램 다운로드 공유 및 데이터 보존 안내
-                  </span>
-                </div>
-              </div>
-
-              <div className="update-download-share-box">
-                <div className="update-download-url-row">
-                  <span className="update-download-url-label">
-                    공식 다운로드 주소
-                  </span>
-                  <code className="update-download-url-code">
-                    {latestReleasePageUrl}
-                  </code>
-                </div>
-                <div className="update-download-btn-row">
-                  <button
-                    type="button"
-                    className="btn-pill primary-indigo"
-                    style={{ height: "29px", padding: "0 12px" }}
-                    onClick={() => openExternalLinkSafe(latestReleasePageUrl)}
-                  >
-                    <StudioExternalLinkSvg size={11} />
-                    <span>GitHub 다운로드 페이지 열기</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-pill"
-                    style={{ height: "29px", padding: "0 12px" }}
-                    onClick={() =>
-                      void handleCopyReleaseDownloadUrl(latestReleasePageUrl)
-                    }
-                  >
-                    <StudioCopyClipboardSvg size={11} />
-                    <span>다운로드 주소 복사</span>
-                  </button>
-
-                  {updateCheckResult?.setup_download_url && (
-                    <button
-                      type="button"
-                      className="btn-pill sage-accent"
-                      style={{ height: "29px", padding: "0 11px" }}
-                      onClick={() =>
-                        openExternalLinkSafe(
-                          updateCheckResult.setup_download_url!
-                        )
-                      }
-                      title="다른 교회 방송실·교육관 PC에 새로 설치할 수 있는 공식 설치 파일을 브라우저로 내려받습니다"
-                    >
-                      <StudioDownloadFileSvg size={11} />
-                      <span>
-                        설치 파일(setup.exe) 브라우저 다운로드
-                        {setupMbText ? ` (${setupMbText})` : ""}
-                      </span>
-                    </button>
-                  )}
-
-                  {updateCheckResult?.portable_download_url && (
-                    <button
-                      type="button"
-                      className="btn-pill"
-                      style={{ height: "29px", padding: "0 11px" }}
-                      onClick={() =>
-                        openExternalLinkSafe(
-                          updateCheckResult.portable_download_url!
-                        )
-                      }
-                      title="설치 없이 바로 실행 가능한 단독 실행 파일을 브라우저로 내려받습니다"
-                    >
-                      <StudioDownloadFileSvg size={11} />
-                      <span>
-                        무설치 단독 실행파일(.exe) 브라우저 다운로드
-                        {portableMbText ? ` (${portableMbText})` : ""}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="update-data-preserve-card">
-                <span className="update-data-preserve-icon">
-                  <StudioShieldCheckSvg size={16} />
-                </span>
-                <div className="update-data-preserve-content">
-                  <div className="update-data-preserve-title">
-                    업데이트 시 예배 데이터 100% 자동 보존
-                  </div>
-                  <div className="update-data-preserve-desc">
-                    <strong>projects/</strong> (저장한 주일·수요·청년부 예배 순서 파일) 및{" "}
-                    <strong>source/</strong> (배경 영상·이미지, 자막배경, 수정한 찬양 가사, WorshipNote 콘티 캐시, 추가 폰트) 폴더는 업데이트 시 삭제되지 않고 그대로 안전하게 유지됩니다.
-                  </div>
-                </div>
-              </div>
-
-              <div className="update-advanced-repo-box">
-                <div className="update-advanced-repo-header">
-                  <span className="update-repo-label">
-                    저장소 설정 (고급 · owner/repo)
-                  </span>
-                  <span className="update-repo-caption">
-                    기본 연동: {DEFAULT_GITHUB_UPDATE_REPO}
-                  </span>
-                </div>
-                <div className="update-advanced-repo-row">
-                  <input
-                    type="text"
-                    className="studio-input"
-                    style={{ height: "28px", padding: "0 9px", fontSize: "11.5px" }}
-                    placeholder={DEFAULT_GITHUB_UPDATE_REPO}
-                    value={updateRepoInput}
-                    disabled={isActivelyUpdating || isSavingUpdateRepo}
-                    onChange={(e) => setUpdateRepoInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void handleSaveUpdateRepoConfig();
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn-pill sage-accent"
-                    style={{ height: "28px", padding: "0 12px", flexShrink: 0 }}
-                    disabled={isActivelyUpdating || isSavingUpdateRepo}
-                    onClick={() => void handleSaveUpdateRepoConfig()}
-                  >
-                    <span>{isSavingUpdateRepo ? "저장 중..." : "저장"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-pill"
-                    style={{ height: "28px", padding: "0 10px", flexShrink: 0 }}
-                    disabled={isActivelyUpdating || isSavingUpdateRepo}
-                    onClick={() => void handleResetDefaultUpdateRepo()}
-                    title={`기본 배포 저장소(${DEFAULT_GITHUB_UPDATE_REPO})로 즉시 복원합니다`}
-                  >
-                    <span>기본값 복원</span>
-                  </button>
-                </div>
               </div>
             </section>
           </div>
@@ -23283,7 +24929,7 @@ function MainOperatorConsole({
         style={{ display: "none" }}
       />
 
-      {/* Row 0: Unified 54px Broadcast Console Top Header */}
+      {/* Row 0: Clean ProPresenter-Style Top Header (Zero Duplicate Controls) */}
       <div
         className="custom-titlebar broadcast-top-header"
         onMouseDown={(e) => {
@@ -23293,16 +24939,16 @@ function MainOperatorConsole({
       >
         {/* Left Brand Cluster */}
         <div className="broadcast-brand-cluster">
-          <RadiantChurchBrandBadge size={28} />
-          <div className="broadcast-brand-stack">
-            <span className="broadcast-brand-title">RADIANT PRESENTER</span>
-            <span className="broadcast-brand-subtitle">
-              통합 예배·영상 송출 콘솔 (v{appUpdateStatus.current_version || "0.2.5"})
+          <RadiantChurchBrandBadge size={20} />
+          <div className="broadcast-brand-stack is-inline-native">
+            <span className="broadcast-brand-title">RADIANT</span>
+            <span className="broadcast-brand-ver">
+              v{appUpdateStatus.current_version || "0.2.5"}
             </span>
           </div>
         </div>
 
-        {/* Center Mode Switcher Pill Bar */}
+        {/* Center Mode Switcher Bar — 5 Core Modes + Clean '더보기' Menu (Show | Edit | Reflow | Praise | Bible | More) */}
         <nav
           className="broadcast-mode-nav"
           aria-label="주요 콘솔 모드 전환"
@@ -23321,110 +24967,170 @@ function MainOperatorConsole({
                 : ""
             }`}
             onClick={() => {
+              setIsTopMoreMenuOpen(false);
               setIsContiModalOpen(false);
               setIsPraiseModalOpen(false);
               setIsBibleModalOpen(false);
               setIsPlateStudioOpen(false);
               setActiveMainTab("worship");
             }}
-            title="실시간 예배 슬라이드 및 배경 송출 콘솔"
+            title="예배 실시간 송출 화면 (Show)"
           >
             <span className="broadcast-mode-cyan-dot" />
-            <span>예배 송출</span>
+            <span>송출</span>
           </button>
 
           <button
             type="button"
             className={`broadcast-mode-btn ${
-              isContiModalOpen ? "is-active" : ""
+              activeMainTab === "edit" ? "is-active" : ""
             }`}
             onClick={() => {
-              void openWorshipNoteContiModal();
+              if (activeMainTab === "edit") {
+                setActiveMainTab("worship");
+              } else {
+                openInlineEditWorkspace();
+              }
             }}
-            title="Radiant WorshipNote 주차별 콘티 불러오기 및 찬양 덱 일괄 생성"
+            title="통합 슬라이드 자막 수정 및 글꼴·정렬·자막배경 스타일 설정 (Edit)"
           >
-            <StudioContiSyncSvg size={12} />
-            <span>WorshipNote 콘티</span>
+            <BroadcastEditPencilSvg size={12} />
+            <span>편집 · 스타일</span>
           </button>
 
           <button
             type="button"
-            className={`broadcast-mode-btn ${isPraiseModalOpen ? "is-active" : ""}`}
-            onClick={() => openPraiseStudioModal()}
-            title="새찬송가 645장 · CCM 4,200여 곡 통합 찬양 가사 검색"
+            className={`broadcast-mode-btn ${
+              activeMainTab === "reflow" ? "is-active" : ""
+            }`}
+            onClick={() => {
+              setIsTopMoreMenuOpen(false);
+              setIsContiModalOpen(false);
+              setIsPraiseModalOpen(false);
+              setIsBibleModalOpen(false);
+              setIsPlateStudioOpen(false);
+              setActiveMainTab((prev) =>
+                prev === "reflow" ? "worship" : "reflow"
+              );
+            }}
+            title="연속 가사·설교 줄바꿈 분할 편집기 (Reflow — Ctrl+Enter 분할 · 맨앞 Backspace 병합)"
+          >
+            <span>연속 편집</span>
+          </button>
+
+          <button
+            type="button"
+            className={`broadcast-mode-btn ${
+              activeMainTab === "praise" || isPraiseModalOpen ? "is-active" : ""
+            }`}
+            onClick={() => {
+              setIsTopMoreMenuOpen(false);
+              if (activeMainTab === "praise") {
+                setActiveMainTab("worship");
+              } else {
+                openPraiseStudioModal();
+              }
+            }}
+            title="새찬송가 645장 · CCM 4,463곡 통합 찬양 가사 검색"
           >
             <BroadcastSearchSvg size={12} />
-            <span>찬양 검색</span>
+            <span>찬양</span>
           </button>
 
           <button
             type="button"
-            className={`broadcast-mode-btn ${isBibleModalOpen ? "is-active" : ""}`}
-            onClick={openBibleStudioModal}
+            className={`broadcast-mode-btn ${
+              activeMainTab === "bible" || isBibleModalOpen ? "is-active" : ""
+            }`}
+            onClick={() => {
+              setIsTopMoreMenuOpen(false);
+              if (activeMainTab === "bible") {
+                setActiveMainTab("worship");
+              } else {
+                openBibleStudioModal();
+              }
+            }}
             title="성경 66권(개역개정·개역한글·NIV) 말씀 검색 및 슬라이드 생성"
           >
             <BroadcastCategoryIconSvg category="말씀" size={12} />
-            <span>성경 말씀</span>
+            <span>성경</span>
           </button>
 
-          <button
-            type="button"
-            className={`broadcast-mode-btn ${isPlateStudioOpen ? "is-active" : ""}`}
-            onClick={() => openSubtitlePlateStudio("presets")}
-            title="방송급 자막배경(로워써드) 10종 · 내 PC 투명 PNG 자막바 · 커스텀 제작"
-          >
-            <SubtitlePlateStudioIconSvg size={12} />
-            <span>자막배경</span>
-          </button>
-
-          <button
-            ref={updateTriggerBtnRef}
-            type="button"
-            className={`broadcast-mode-btn titlebar-update-btn ${
-              activeMainTab === "update" || isUpdatePopoverOpen
-                ? "is-active is-open"
-                : ""
-            } ${
-              isActivelyUpdating
-                ? "is-updating"
-                : updateCheckResult?.has_update
-                  ? "has-update"
+          <div ref={topMoreMenuRef} className="broadcast-more-menu-wrap">
+            <button
+              type="button"
+              className={`broadcast-mode-btn ${
+                activeMainTab === "conti" ||
+                activeMainTab === "plates" ||
+                isTopMoreMenuOpen
+                  ? "is-active"
                   : ""
-            }`}
-            onClick={() => {
-              setIsUpdatePopoverOpen(false);
-              if (activeMainTab === "update") {
-                setActiveMainTab("worship");
-              } else {
-                setActiveMainTab("update");
-                if (!isCheckingUpdate && !isActivelyUpdating) {
-                  void handleManualCheckForUpdate(true);
-                }
-              }
-            }}
-            title={
-              isActivelyUpdating
-                ? updateProgress?.message || "업데이트 진행 중"
-                : updateCheckResult?.has_update
-                  ? `새 버전 v${updateCheckResult.latest_version} 원클릭 업데이트 탭 열기`
-                  : `현재 버전 v${appUpdateStatus.current_version || "0.2.5"} · 프로그램 업데이트 탭 열기`
-            }
-          >
-            <StudioUpdateTabSvg size={13} />
-            <span>업데이트</span>
-            {isActivelyUpdating && updateProgress ? (
-              <span className="update-tab-progress-badge">
-                {updateProgress.percent}%
+              }`}
+              onClick={() => setIsTopMoreMenuOpen((v) => !v)}
+              title="WorshipNote 주차별 콘티 연동 · 자막배경 디자인 메뉴"
+            >
+              <span>
+                {activeMainTab === "conti"
+                  ? "콘티"
+                  : activeMainTab === "plates"
+                    ? "자막배경"
+                    : "더보기"}
               </span>
-            ) : updateCheckResult?.has_update ? (
-              <span className="update-tab-new-badge">
-                NEW v{updateCheckResult.latest_version}
-              </span>
-            ) : null}
-          </button>
+              <BroadcastChevronSvg open={isTopMoreMenuOpen} size={10} />
+            </button>
+
+            {isTopMoreMenuOpen && (
+              <div
+                className="broadcast-more-dropdown"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  className={`broadcast-more-item ${
+                    activeMainTab === "conti" ? "is-current" : ""
+                  }`}
+                  onClick={() => {
+                    setIsTopMoreMenuOpen(false);
+                    void openWorshipNoteContiModal();
+                  }}
+                >
+                  <StudioContiSyncSvg size={13} />
+                  <div className="broadcast-more-item-body">
+                    <span className="broadcast-more-item-title">
+                      WorshipNote 콘티 불러오기
+                    </span>
+                    <span className="broadcast-more-item-sub">
+                      클라우드 주차별 콘티 및 카톡 텍스트 일괄 생성
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  className={`broadcast-more-item ${
+                    activeMainTab === "plates" ? "is-current" : ""
+                  }`}
+                  onClick={() => {
+                    setIsTopMoreMenuOpen(false);
+                    openSubtitlePlateStudio("presets");
+                  }}
+                >
+                  <SubtitlePlateStudioIconSvg size={13} />
+                  <div className="broadcast-more-item-body">
+                    <span className="broadcast-more-item-title">
+                      자막배경 디자인 스튜디오
+                    </span>
+                    <span className="broadcast-more-item-sub">
+                      방송급 로워써드 10종 · 내 PC 투명 PNG · 커스텀 제작
+                    </span>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
         </nav>
 
-        {/* Right Master Tally & Window Controls Cluster */}
+        {/* Right Master Tally & Minimal Window Utilities (Zero Duplicate Clear Buttons) */}
         <div
           className="broadcast-header-right"
           onMouseDown={(e) => e.stopPropagation()}
@@ -23476,35 +25182,71 @@ function MainOperatorConsole({
           <button
             type="button"
             className={`broadcast-top-action-btn ${
-              isTextCleared ? "is-amber-active" : ""
+              !isMediaDockCollapsed && activeMainTab === "worship"
+                ? "is-media-open"
+                : ""
             }`}
-            onClick={handleClearTextOnly}
-            title="자막 숨김 — 배경 영상 및 카운트다운·공지 배너는 유지하고 자막만 숨깁니다 (단축키: F1)"
+            onClick={() => {
+              if (activeMainTab !== "worship") {
+                setActiveMainTab("worship");
+                setIsMediaDockCollapsed(false);
+              } else {
+                setIsMediaDockCollapsed((v) => !v);
+              }
+            }}
+            title="하단 배경 미디어 보관함 열기/접기"
           >
-            <BroadcastEyeOffSvg size={13} />
-            <span>자막 숨김</span>
+            <StudioFilmSvg size={12} />
+            <span>미디어</span>
           </button>
 
           <button
+            ref={updateTriggerBtnRef}
             type="button"
-            className="broadcast-top-action-btn danger-hover"
-            onClick={handleClearAll}
-            title="초기화 — 자막·배경·오버레이 모든 송출 레이어를 즉시 초기화합니다 (단축키: F4)"
+            className={`broadcast-top-action-btn titlebar-update-btn ${
+              activeMainTab === "update" || isUpdatePopoverOpen
+                ? "is-amber-active"
+                : ""
+            } ${
+              isActivelyUpdating
+                ? "is-updating"
+                : updateCheckResult?.has_update
+                  ? "has-update"
+                  : ""
+            }`}
+            style={{ padding: updateCheckResult?.has_update || isActivelyUpdating ? "0 9px" : "0 8px" }}
+            onClick={() => {
+              setIsUpdatePopoverOpen(false);
+              if (activeMainTab === "update") {
+                setActiveMainTab("worship");
+              } else {
+                setActiveMainTab("update");
+                if (!isCheckingUpdate && !isActivelyUpdating) {
+                  void handleManualCheckForUpdate(true);
+                }
+              }
+            }}
+            title={
+              isActivelyUpdating
+                ? updateProgress?.message || "업데이트 진행 중"
+                : updateCheckResult?.has_update
+                  ? `새 버전 v${updateCheckResult.latest_version} 원클릭 업데이트`
+                  : `프로그램 업데이트 (현재 v${appUpdateStatus.current_version || "0.2.5"})`
+            }
+            aria-label="프로그램 업데이트"
           >
-            <BroadcastPowerResetSvg size={13} />
-            <span>초기화</span>
+            <StudioUpdateTabSvg size={13} />
+            <span>업데이트</span>
+            {isActivelyUpdating && updateProgress ? (
+              <span className="update-tab-progress-badge">
+                {updateProgress.percent}%
+              </span>
+            ) : updateCheckResult?.has_update ? (
+              <span className="update-tab-new-badge">
+                NEW v{updateCheckResult.latest_version}
+              </span>
+            ) : null}
           </button>
-
-          <span
-            className="broadcast-res-pill"
-            title={`출력 해상도: ${videoHealth.resolution} @ 60FPS`}
-          >
-            {videoHealth.resolution.includes("3840") ||
-            videoHealth.resolution.toUpperCase().includes("4K")
-              ? "4K UHD"
-              : "FHD"}{" "}
-            · 60FPS
-          </span>
 
           <button
             type="button"
@@ -23769,36 +25511,131 @@ function MainOperatorConsole({
 
       {/* 3-Pane Desktop Broadcast Workspace: Left Order List (268px) | Center Deck Stage | Right Monitor & Controls (360px) */}
       <div className="linear-app-body">
-        {/* LEFT SIDEBAR (268px — Spacious 2-Line Card-Style Worship Order List) */}
+        {/* LEFT SIDEBAR (268px — Native IDE Surface Worship Order List) */}
         <aside className="linear-sidebar">
           <div className="broadcast-sidebar-header">
             <div className="broadcast-sidebar-title-group">
-              <span className="broadcast-sidebar-heading">예배 순서 리스트</span>
+              <span className="broadcast-sidebar-heading">예배 순서</span>
               <span className="broadcast-order-total-badge">
-                {decks.length}순서
+                {decks.length}
               </span>
             </div>
-            {selectedDeckIds.length > 1 && decks.length > 1 && (
+            <div className="broadcast-sidebar-header-actions">
+              {selectedDeckIds.length > 1 && decks.length > 1 && (
+                <button
+                  type="button"
+                  className="mini-slot-btn"
+                  style={{
+                    height: "24px",
+                    padding: "0 7px",
+                    fontSize: "11px",
+                    color: "#FCA5A5",
+                    borderColor: "var(--on-air-red-border)",
+                    backgroundColor: "var(--on-air-red-soft)",
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteMultipleDecks(selectedDeckIds);
+                  }}
+                  title="Shift / Ctrl 키로 다중 선택된 순서들을 한 번에 삭제합니다"
+                >
+                  {selectedDeckIds.length}개 삭제
+                </button>
+              )}
               <button
                 type="button"
-                className="mini-slot-btn"
-                style={{
-                  height: "28px",
-                  padding: "0 8px",
-                  color: "#FCA5A5",
-                  borderColor: "var(--on-air-red-border)",
-                  backgroundColor: "var(--on-air-red-soft)",
-                }}
+                className={`sidebar-header-plus-btn ${
+                  isAddOrderMenuOpen ? "is-open" : ""
+                }`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleDeleteMultipleDecks(selectedDeckIds);
+                  setProjectModalMode(null);
+                  setIsAddOrderMenuOpen((v) => !v);
                 }}
-                title="Shift / Ctrl 키로 다중 선택된 순서들을 한 번에 삭제합니다"
+                title="찬양 · 기도 · 말씀 · 광고 · 동영상 · WorshipNote 콘티 순서 추가"
+                aria-label="새 예배 순서 추가"
               >
-                선택 {selectedDeckIds.length}개 삭제
+                <BroadcastPlusSvg size={13} />
               </button>
-            )}
+            </div>
           </div>
+
+          {isAddOrderMenuOpen && (
+            <div
+              className="broadcast-quick-add-popover is-top-anchored"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <span
+                  className="mono-tag"
+                  style={{ color: "var(--text-main)", fontWeight: 700 }}
+                >
+                  추가할 예배 순서 선택
+                </span>
+                <button
+                  type="button"
+                  className="broadcast-search-clear-btn"
+                  onClick={() => setIsAddOrderMenuOpen(false)}
+                  aria-label="닫기"
+                >
+                  <WinCloseSvg size={9} />
+                </button>
+              </div>
+              <div className="broadcast-quick-add-grid">
+                {(["찬양", "기도", "말씀", "광고"] as const).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className="btn-pill"
+                    style={{ height: "30px", justifyContent: "flex-start" }}
+                    onClick={() => {
+                      setIsAddOrderMenuOpen(false);
+                      handleAddNewDeck(cat);
+                    }}
+                  >
+                    <BroadcastCategoryIconSvg category={cat} size={12} />
+                    <span>+ {cat}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="btn-pill"
+                  style={{
+                    height: "30px",
+                    justifyContent: "flex-start",
+                    borderColor: "var(--cue-amber-border)",
+                    color: "var(--cue-amber-text)",
+                  }}
+                  onClick={() => {
+                    setIsAddOrderMenuOpen(false);
+                    setActiveMainTab("worship");
+                    handleOpenOrCreateVideoOrder();
+                  }}
+                >
+                  <StudioFilmSvg size={12} />
+                  <span>+ 동영상 순서</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-pill conti-accent"
+                  style={{ height: "30px", justifyContent: "flex-start" }}
+                  onClick={() => {
+                    setIsAddOrderMenuOpen(false);
+                    void openWorshipNoteContiModal();
+                  }}
+                >
+                  <StudioContiSyncSvg size={12} />
+                  <span>콘티 불러오기</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="broadcast-sidebar-search">
             <span style={{ color: "var(--text-muted)", display: "inline-flex" }}>
@@ -23836,7 +25673,10 @@ function MainOperatorConsole({
             {decks.map((dItem, dIdx) => {
               const isDeckSelected = dItem.id === activeDeck.id;
               const isCurrent =
-                activeMainTab === "worship" && isDeckSelected;
+                (activeMainTab === "worship" ||
+                  activeMainTab === "edit" ||
+                  activeMainTab === "reflow") &&
+                isDeckSelected;
               const isLiveDeck =
                 liveSlideMatch?.deck.id === dItem.id && !isTextCleared;
               const isMultiSelected =
@@ -23931,7 +25771,12 @@ function MainOperatorConsole({
                     }
                     setSelectedDeckIds([dItem.id]);
                     lastClickedDeckIdRef.current = dItem.id;
-                    setActiveMainTab("worship");
+                    if (
+                      activeMainTabRef.current !== "reflow" &&
+                      activeMainTabRef.current !== "edit"
+                    ) {
+                      setActiveMainTab("worship");
+                    }
                     setSectionCategoryFilter("ALL");
                     handleSelectDeck(dItem);
                   }}
@@ -23940,15 +25785,21 @@ function MainOperatorConsole({
                       e.preventDefault();
                       setSelectedDeckIds([dItem.id]);
                       lastClickedDeckIdRef.current = dItem.id;
-                      setActiveMainTab("worship");
+                      if (
+                        activeMainTabRef.current !== "reflow" &&
+                        activeMainTabRef.current !== "edit"
+                      ) {
+                        setActiveMainTab("worship");
+                      }
                       setSectionCategoryFilter("ALL");
                       handleSelectDeck(dItem);
                     }
                   }}
                   onDoubleClick={() => {
-                    setActiveMainTab("worship");
-                    setActiveDeckId(dItem.id);
-                    setIsEditingDeckMeta((v) => !v);
+                    openInlineEditWorkspace(
+                      dItem.slides[0]?.id ?? null,
+                      dItem.id
+                    );
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -23989,7 +25840,7 @@ function MainOperatorConsole({
                         {dItem.title}
                       </span>
                       <span className="broadcast-order-card-meta">
-                        {dItem.slides.length} 슬라이드 · {dItem.category}
+                        {dItem.category} · {dItem.slides.length}장
                       </span>
                     </div>
                   </div>
@@ -24058,83 +25909,6 @@ function MainOperatorConsole({
                 }}
               >
                 {projectStatusMsg}
-              </div>
-            )}
-
-            {isAddOrderMenuOpen && (
-              <div
-                className="broadcast-quick-add-popover"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <span
-                    className="mono-tag"
-                    style={{ color: "var(--text-main)", fontWeight: 700 }}
-                  >
-                    추가할 예배 순서 선택
-                  </span>
-                  <button
-                    type="button"
-                    className="broadcast-search-clear-btn"
-                    onClick={() => setIsAddOrderMenuOpen(false)}
-                    aria-label="닫기"
-                  >
-                    <WinCloseSvg size={9} />
-                  </button>
-                </div>
-                <div className="broadcast-quick-add-grid">
-                  {(["찬양", "기도", "말씀", "광고"] as const).map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      className="btn-pill"
-                      style={{ height: "32px", justifyContent: "flex-start" }}
-                      onClick={() => {
-                        setIsAddOrderMenuOpen(false);
-                        handleAddNewDeck(cat);
-                      }}
-                    >
-                      <BroadcastCategoryIconSvg category={cat} size={13} />
-                      <span>+ {cat}</span>
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="btn-pill"
-                    style={{
-                      height: "32px",
-                      justifyContent: "flex-start",
-                      borderColor: "var(--cue-amber-border)",
-                      color: "var(--cue-amber-text)",
-                    }}
-                    onClick={() => {
-                      setIsAddOrderMenuOpen(false);
-                      setActiveMainTab("worship");
-                      handleOpenOrCreateVideoOrder();
-                    }}
-                  >
-                    <StudioFilmSvg size={13} />
-                    <span>+ 동영상 순서</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-pill conti-accent"
-                    style={{ height: "32px", justifyContent: "flex-start" }}
-                    onClick={() => {
-                      setIsAddOrderMenuOpen(false);
-                      void openWorshipNoteContiModal();
-                    }}
-                  >
-                    <StudioContiSyncSvg size={12} />
-                    <span>콘티 불러오기</span>
-                  </button>
-                </div>
               </div>
             )}
 
@@ -24304,29 +26078,13 @@ function MainOperatorConsole({
               </div>
             )}
 
-            <button
-              type="button"
-              className={`broadcast-add-order-btn ${
-                isAddOrderMenuOpen ? "is-open" : ""
-              }`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setProjectModalMode(null);
-                setIsAddOrderMenuOpen((v) => !v);
-              }}
-              title="찬양 · 기도 · 말씀 · 광고 · 동영상 · WorshipNote 콘티 순서 추가"
-            >
-              <BroadcastPlusSvg size={13} />
-              <span>새 예배 순서 추가</span>
-            </button>
-
             <div className="linear-sidebar-footer-row">
               <button
                 type="button"
                 className={`btn-pill ${
                   projectModalMode === "save" ? "is-neutral-active" : ""
                 }`}
-                style={{ height: "32px" }}
+                style={{ height: "28px", fontSize: "12px" }}
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsAddOrderMenuOpen(false);
@@ -24334,14 +26092,14 @@ function MainOperatorConsole({
                 }}
                 title="현재 예배 순서와 배경 설정을 projects 폴더 또는 파일로 저장합니다"
               >
-                예배 저장
+                저장
               </button>
               <button
                 type="button"
                 className={`btn-pill ${
                   projectModalMode === "load" ? "is-neutral-active" : ""
                 }`}
-                style={{ height: "32px" }}
+                style={{ height: "28px", fontSize: "12px" }}
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsAddOrderMenuOpen(false);
@@ -24350,7 +26108,7 @@ function MainOperatorConsole({
                 }}
                 title="저장된 예배 프로젝트 목록 또는 외부 .radiant.json 파일을 불러옵니다"
               >
-                예배 불러오기
+                불러오기
               </button>
             </div>
           </div>
@@ -24358,62 +26116,74 @@ function MainOperatorConsole({
 
         {/* CENTER STAGE + RIGHT BROADCAST MONITOR & CONTROLS */}
         <div className="linear-main-area">
-          <div className="console-workspace">
-            {/* CENTER STAGE COLUMN */}
+          <div
+            className={`console-workspace ${
+              activeMainTab !== "worship" ? "is-studio-expanded" : ""
+            }`}
+          >
+            {/* CENTER STAGE COLUMN (ProPresenter ActiveInlineView — Left Order List & Right Live Monitor Stay Uncovered) */}
             {activeMainTab === "update" ? (
               renderUpdateCenterTab()
+            ) : activeMainTab === "edit" ? (
+              renderEditCenterTab()
+            ) : activeMainTab === "reflow" ? (
+              renderReflowCenterTab()
+            ) : activeMainTab === "conti" ? (
+              renderWorshipNoteContiModal(true)
+            ) : activeMainTab === "praise" ? (
+              renderPraiseStudioModal(true)
+            ) : activeMainTab === "bible" ? (
+              renderBibleStudioModal(true)
+            ) : activeMainTab === "plates" ? (
+              renderSubtitlePlateStudioModal(true)
             ) : (
             <div className="left-column">
-              {/* Compressed 1-Row Core Stage Toolbar + Floating '스타일 상세' Popover */}
+              {/* Clean ProPresenter-Style 1-Row Show Header (Zero Cluttered Settings in Live View) */}
               {(() => {
+                const isContinuousToolbarMode =
+                  !isFocusedDeckView || Boolean(searchQuery.trim());
+                const toolbarDisplayDeck =
+                  (isContinuousToolbarMode && continuousTopDeckId
+                    ? visibleDeckGroups.find(
+                        (d) => d.id === continuousTopDeckId
+                      ) || decks.find((d) => d.id === continuousTopDeckId)
+                    : null) || activeDeck;
+                const toolbarDisplayOrderIdx = decks.findIndex(
+                  (d) => d.id === toolbarDisplayDeck.id
+                );
                 const activeDeckBgItem = mediaBin.find(
                   (m) => m.id === activeDeck.backgroundMediaId
                 );
-                const effDurLabel = `${Number(
-                  (toolbarEffectiveStyle.transitionDurationSec ?? 0.35).toFixed(
-                    2
-                  )
-                )}s`;
+                const toolbarDeckBgItem = mediaBin.find(
+                  (m) => m.id === toolbarDisplayDeck.backgroundMediaId
+                );
                 return (
-                  <div className="broadcast-core-toolbar">
+                  <div className="broadcast-core-toolbar is-slim-1row">
                     <div className="broadcast-core-toolbar-left">
-                      <VisualMediaCueThumb
-                        media={
-                          activeDeckBgItem ||
-                          mediaBin.find((m) => m.id === activeMediaId) ||
-                          mediaBin[0] ||
-                          null
-                        }
-                        width={26}
-                        height={15}
-                        className="toolbar-order-bg-thumb"
-                      />
-                      <span
-                        className="toolbar-order-cat-pill"
-                        onDoubleClick={() => setIsEditingDeckMeta((v) => !v)}
-                        title={`분류: ${activeDeck.category} (더블클릭하여 순서 메타 편집)`}
-                      >
-                        {formatCompactCategoryPillLabel(activeDeck.category)}
-                      </span>
                       <span
                         className="broadcast-core-order-title"
-                        title={`현재 ${activeDeck.category}: ${activeDeck.title} (더블클릭하여 순서 제목·분류·전용배경·자동넘김 설정)`}
-                        onDoubleClick={() => setIsEditingDeckMeta((v) => !v)}
+                        title={`${toolbarDisplayDeck.title} (더블클릭하여 편집·스타일 열기)`}
+                        onDoubleClick={() =>
+                          openInlineEditWorkspace(
+                            toolbarDisplayDeck.slides[0]?.id ?? null,
+                            toolbarDisplayDeck.id
+                          )
+                        }
                       >
-                        {activeDeck.title}
+                        {`${String(
+                          (toolbarDisplayOrderIdx >= 0
+                            ? toolbarDisplayOrderIdx
+                            : 0) + 1
+                        ).padStart(2, "0")}. ${toolbarDisplayDeck.title}`}
                       </span>
                       <span className="broadcast-core-order-sub">
-                        {isFocusedDeckView && !searchQuery.trim()
-                          ? `${activeDeck.slides.length} 슬라이드`
-                          : `${visibleDeckGroups.length}순서 · ${totalSlidesCount} 슬라이드`}
-                        {autoAdvanceSec > 0
-                          ? ` · 자동 ${autoAdvanceSec}초`
-                          : ""}
+                        {`${toolbarDisplayDeck.slides.length}장 · 전체 ${decks.length}순서`}
+                        {autoAdvanceSec > 0 ? ` · 자동 ${autoAdvanceSec}초` : ""}
                       </span>
 
                       <div
                         className="segmented-group toolbar-view-seg"
-                        title="[집중]: 선택한 현재 순서만 크게 표시 · [연속]: 예배 전체 순서를 연속 스크롤로 표시"
+                        title="[집중]: 선택한 현재 순서만 표시 · [연속]: 예배 전체 순서를 연속 스크롤로 표시"
                       >
                         <button
                           type="button"
@@ -24436,7 +26206,24 @@ function MainOperatorConsole({
                               ? "is-selected"
                               : ""
                           }`}
-                          onClick={() => setFocusedDeckViewMode(false)}
+                          onClick={() => {
+                            setFocusedDeckViewMode(false);
+                            setContinuousTopDeckId(activeDeck.id);
+                            window.requestAnimationFrame(() => {
+                              const scroller = proUnifiedScrollRef.current;
+                              if (!scroller) return;
+                              const targetEl =
+                                scroller.querySelector<HTMLElement>(
+                                  `[data-section-group-id="${activeDeck.id}"]`
+                                );
+                              if (targetEl) {
+                                targetEl.scrollIntoView({
+                                  behavior: "auto",
+                                  block: "start",
+                                });
+                              }
+                            });
+                          }}
                         >
                           연속
                         </button>
@@ -24447,8 +26234,8 @@ function MainOperatorConsole({
                           type="button"
                           className="mini-slot-btn"
                           style={{
-                            height: "30px",
-                            padding: "0 10px",
+                            height: "26px",
+                            padding: "0 9px",
                             whiteSpace: "nowrap",
                             flexShrink: 0,
                             color: "#FCA5A5",
@@ -24466,179 +26253,38 @@ function MainOperatorConsole({
                     </div>
 
                     <div className="broadcast-core-toolbar-right">
-                      <div
-                        className="broadcast-style-chip"
-                        title="송출 자막 글꼴 및 글자 크기 (20 ~ 96 · 메인 슬라이드 카드 및 송출 화면 실시간 연동)"
-                      >
-                        <span>글꼴</span>
-                        <select
-                          className="toolbar-font-select"
-                          value={toolbarEffectiveStyle.fontFamily}
-                          onChange={(e) =>
-                            handleToolbarStylePatch({
-                              fontFamily: e.target.value,
-                            })
-                          }
-                        >
-                          {!allFontOptions.some(
-                            (f) => f.id === toolbarEffectiveStyle.fontFamily
-                          ) && (
-                            <option value={toolbarEffectiveStyle.fontFamily}>
-                              {extractPrimaryFontDisplayName(
-                                toolbarEffectiveStyle.fontFamily
-                              )}
-                            </option>
-                          )}
-                          {allFontOptions.map((f) => (
-                            <option key={f.id} value={f.id}>
-                              {f.shortLabel}
-                            </option>
-                          ))}
-                        </select>
-
-                        <div className="broadcast-size-stepper">
-                          <button
-                            type="button"
-                            className="broadcast-step-btn"
-                            onClick={() =>
-                              handleToolbarStylePatch({
-                                fontSize: Math.max(
-                                  20,
-                                  toolbarEffectiveStyle.fontSize - 2
-                                ),
-                              })
-                            }
-                            title="글자 크기 줄이기"
-                          >
-                            -
-                          </button>
-                          <span
-                            style={{
-                              color: "var(--text-main)",
-                              fontWeight: 800,
-                              minWidth: "24px",
-                              textAlign: "center",
-                            }}
-                          >
-                            {toolbarEffectiveStyle.fontSize}
-                          </span>
-                          <button
-                            type="button"
-                            className="broadcast-step-btn"
-                            onClick={() =>
-                              handleToolbarStylePatch({
-                                fontSize: Math.min(
-                                  96,
-                                  toolbarEffectiveStyle.fontSize + 2
-                                ),
-                              })
-                            }
-                            title="글자 크기 키우기"
-                          >
-                            +
-                          </button>
-                        </div>
-                      </div>
-
-                      <div
-                        className="broadcast-style-chip"
-                        title="슬라이드 자막 전환 효과"
-                      >
-                        <span>전환</span>
-                        <select
-                          className="toolbar-transition-select"
-                          value={toolbarEffectiveStyle.transitionType}
-                          onChange={(e) =>
-                            handleToolbarStylePatch({
-                              transitionType: e.target.value,
-                            })
-                          }
-                        >
-                          {TRANSITION_OPTIONS.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.label.replace(/^전환\s*·\s*/, "")}
-                              {t.id !== "cut" &&
-                              toolbarEffectiveStyle.transitionType === t.id
-                                ? ` ${effDurLabel}`
-                                : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
                       <button
+                        ref={styleTriggerBtnRef}
                         type="button"
                         className={`toolbar-plate-trigger-btn ${
-                          toolbarActivePlatePreset ? "is-active" : ""
+                          isStyleDetailOpen ? "is-active" : ""
                         }`}
-                        onClick={() => openSubtitlePlateStudio("presets")}
-                        title={
-                          toolbarActivePlatePreset
-                            ? `현재 자막배경: ${toolbarActivePlatePreset.name} (${toolbarEffectiveStyle.boxOpacityPct}%) — 클릭하여 변경`
-                            : "방송급 자막배경 10종 및 투명 PNG 자막바 스튜디오 열기"
-                        }
+                        onClick={() => setIsStyleDetailOpen((v) => !v)}
+                        title="현재 적용된 자막 테마 · 순서 배경 및 빠른 스타일 팝오버 열기"
                       >
-                        <span
-                          className="plate-color-chip-duo"
-                          style={{
-                            background: toolbarActivePlatePreset
-                              ? `linear-gradient(180deg, ${toolbarActivePlatePreset.topHex} 0%, ${toolbarActivePlatePreset.topHex} 50%, ${toolbarActivePlatePreset.bottomHex} 50%, ${toolbarActivePlatePreset.bottomHex} 100%)`
-                              : "linear-gradient(180deg, #1F134C 0%, #1F134C 50%, #32216B 50%, #32216B 100%)",
-                            borderColor:
-                              toolbarActivePlatePreset?.accentHex || "#D4B46A",
-                          }}
-                        />
                         <span className="toolbar-plate-trigger-label">
                           {toolbarActivePlatePreset
                             ? toolbarActivePlatePreset.shortName
                             : toolbarEffectiveStyle.boxStyle === "none"
-                              ? "투명"
-                              : "와이드"}{" "}
-                          · {toolbarEffectiveStyle.boxOpacityPct}%
+                              ? "투명 자막"
+                              : "와이드 바"}
                         </span>
-                      </button>
-
-                      <button
-                        ref={styleTriggerBtnRef}
-                        type="button"
-                        className={`btn-pill ${
-                          isStyleDetailOpen ? "is-neutral-active" : ""
-                        }`}
-                        onClick={() => setIsStyleDetailOpen((v) => !v)}
-                        title="적용 범위 · 내 PC 폰트 · 불투명도 · 전환 시간 · 위치 · 정렬 · 글자 색상 · 슬라이드 및 순서 도구"
-                      >
-                        {toolbarStyleScope !== "global" && (
-                          <span
-                            className="broadcast-scope-dot"
-                            style={{ backgroundColor: "#38BDF8" }}
-                          />
-                        )}
-                        <span>스타일 상세</span>
                         <BroadcastChevronSvg
                           open={isStyleDetailOpen}
-                          size={11}
+                          size={10}
                         />
                       </button>
 
                       <button
                         type="button"
-                        className="btn-pill"
-                        onClick={() => {
-                          const targetId =
-                            activeSlideId !== null &&
-                            activeDeck.slides.some(
-                              (s) => s.id === activeSlideId
-                            )
-                              ? activeSlideId
-                              : activeDeck.slides[0]?.id;
-                          if (targetId !== undefined) {
-                            openSlideEditorWindow(targetId);
-                          }
-                        }}
-                        title="독립 슬라이드 편집 창 열기 (실시간 송출과 분리된 안전 편집)"
+                        className="btn-pill toolbar-add-slide-btn"
+                        onClick={() =>
+                          handleAddSingleSlide(toolbarDisplayDeck.id)
+                        }
+                        title="새 슬라이드를 추가하고 편집 화면으로 이동합니다"
                       >
-                        <BroadcastEditPencilSvg size={12} />
-                        <span>슬라이드 편집</span>
+                        <BroadcastPlusSvg size={11} />
+                        <span>슬라이드</span>
                       </button>
                     </div>
 
@@ -24650,9 +26296,43 @@ function MainOperatorConsole({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="broadcast-popover-header">
-                          <span className="broadcast-popover-title">
-                            자막 스타일 상세 &amp; 순서 도구
-                          </span>
+                          <div
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "7px",
+                              minWidth: 0,
+                            }}
+                          >
+                            <VisualMediaCueThumb
+                              media={
+                                toolbarDeckBgItem ||
+                                mediaBin.find((m) => m.id === activeMediaId) ||
+                                mediaBin[0] ||
+                                null
+                              }
+                              width={24}
+                              height={14}
+                              className="toolbar-order-bg-thumb"
+                            />
+                            <span
+                              className="toolbar-order-cat-pill"
+                              onClick={() => {
+                                setIsStyleDetailOpen(false);
+                                openInlineEditWorkspace(
+                                  toolbarDisplayDeck.slides[0]?.id ?? null,
+                                  toolbarDisplayDeck.id
+                                );
+                              }}
+                            >
+                              {formatCompactCategoryPillLabel(
+                                toolbarDisplayDeck.category
+                              )}
+                            </span>
+                            <span className="broadcast-popover-title">
+                              자막 스타일 &amp; 순서 배경
+                            </span>
+                          </div>
                           <div
                             style={{
                               display: "inline-flex",
@@ -25165,215 +26845,9 @@ function MainOperatorConsole({
                 </div>
               )}
 
-              {/* Live Stage Countdown & Emergency Notice Overlay Bar */}
-              {isStageOverlayBarOpen && (
-                <div className="stage-overlay-inline-bar">
-                  <div className="stage-overlay-control-group">
-                    <span
-                      className="mono-tag"
-                      style={{
-                        color: "var(--text-main)",
-                        fontWeight: 700,
-                        flexShrink: 0,
-                      }}
-                    >
-                      카운트다운
-                    </span>
-                    <input
-                      type="text"
-                      className="studio-input"
-                      style={{
-                        flex: "1 1 130px",
-                        minWidth: "100px",
-                        maxWidth: "200px",
-                        height: "30px",
-                        padding: "0 9px",
-                        fontSize: "13px",
-                      }}
-                      value={countdownLabelInput}
-                      onChange={(e) => setCountdownLabelInput(e.target.value)}
-                      placeholder="예배 시작 카운트다운"
-                    />
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      style={{ height: "30px", flexShrink: 0 }}
-                      onClick={() => handleStartCountdownTimer(3)}
-                    >
-                      3분
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      style={{ height: "30px", flexShrink: 0 }}
-                      onClick={() => handleStartCountdownTimer(5)}
-                    >
-                      5분
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      style={{ height: "30px", flexShrink: 0 }}
-                      onClick={() => handleStartCountdownTimer(10)}
-                    >
-                      10분
-                    </button>
-                    <input
-                      type="number"
-                      min={1}
-                      max={180}
-                      className="studio-input"
-                      style={{
-                        width: "52px",
-                        height: "30px",
-                        padding: "0 6px",
-                        fontSize: "13px",
-                        textAlign: "center",
-                        flexShrink: 0,
-                      }}
-                      value={countdownMinutesInput}
-                      onChange={(e) =>
-                        setCountdownMinutesInput(
-                          Math.max(
-                            1,
-                            Math.min(180, Number(e.target.value) || 1)
-                          )
-                        )
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="mini-slot-btn primary"
-                      style={{ height: "30px", padding: "0 10px", flexShrink: 0 }}
-                      onClick={() =>
-                        handleStartCountdownTimer(countdownMinutesInput)
-                      }
-                    >
-                      타이머 송출
-                    </button>
-                    {stageOverlay.isCountdownActive && (
-                      <>
-                        <span
-                          className="live-dot-badge is-on-air"
-                          style={{
-                            height: "30px",
-                            padding: "0 8px",
-                            flexShrink: 0,
-                          }}
-                        >
-                          <span className="on-air-red-dot is-active" />
-                          <span>
-                            {formatCountdownMmSs(
-                              (stageOverlay.countdownTargetEpochMs ??
-                                overlayNowEpochMs) - overlayNowEpochMs
-                            )}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          className="mini-slot-btn"
-                          style={{ height: "30px", flexShrink: 0 }}
-                          onClick={handleStopCountdownTimer}
-                        >
-                          정지
-                        </button>
-                      </>
-                    )}
-                  </div>
-
-                  <div className="stage-overlay-control-group">
-                    <span
-                      className="mono-tag"
-                      style={{
-                        color: "var(--text-main)",
-                        fontWeight: 700,
-                        flexShrink: 0,
-                      }}
-                    >
-                      긴급 공지
-                    </span>
-                    <input
-                      type="text"
-                      className="studio-input"
-                      style={{
-                        flex: "1 1 140px",
-                        minWidth: 0,
-                        height: "30px",
-                        padding: "0 10px",
-                        fontSize: "13px",
-                      }}
-                      value={noticeTextInput}
-                      onChange={(e) => setNoticeTextInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          handleToggleNoticeBanner(true);
-                        }
-                      }}
-                      placeholder="긴급 안내 문구 입력 (예: 12가 3456 차량 이동 주차 바랍니다)"
-                    />
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      style={{ height: "30px", flexShrink: 0 }}
-                      onClick={() =>
-                        setNoticeTextInput(
-                          "차량 이동 안내: 이중 주차된 차량 차주분께서는 지금 이동 주차를 부탁드립니다."
-                        )
-                      }
-                    >
-                      차량 안내
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      style={{ height: "30px", flexShrink: 0 }}
-                      onClick={() =>
-                        setNoticeTextInput(
-                          "예배 안내: 잠시 후 예배가 시작됩니다. 휴대폰은 진동이나 무음으로 전환해 주시기 바랍니다."
-                        )
-                      }
-                    >
-                      예배 안내
-                    </button>
-                    <button
-                      type="button"
-                      className={`mini-slot-btn ${
-                        stageOverlay.isNoticeActive ? "" : "primary"
-                      }`}
-                      style={{ height: "30px", padding: "0 10px", flexShrink: 0 }}
-                      onClick={() => handleToggleNoticeBanner()}
-                    >
-                      {stageOverlay.isNoticeActive ? "공지 끄기" : "공지 송출"}
-                    </button>
-                    {(stageOverlay.isCountdownActive ||
-                      stageOverlay.isNoticeActive) && (
-                      <button
-                        type="button"
-                        className="mini-slot-btn"
-                        style={{
-                          height: "30px",
-                          flexShrink: 0,
-                          color: "#FCA5A5",
-                          borderColor: "var(--on-air-red-border)",
-                        }}
-                        onClick={handleClearStageOverlays}
-                        title="단축키: F2"
-                      >
-                        숨김 (F2)
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="studio-icon-btn"
-                      style={{ flexShrink: 0 }}
-                      onClick={() => setIsStageOverlayBarOpen(false)}
-                      aria-label="타이머·공지 바 접기"
-                    >
-                      <WinCloseSvg size={10} />
-                    </button>
-                  </div>
-                </div>
+              {/* Timer & Emergency Notice moved to Fixed Right Column Operator Dock (zero vertical jump on Center Slide Grid) */}
+              {false && isStageOverlayBarOpen && (
+                <div className="stage-overlay-inline-bar" />
               )}
 
               {/* Inline Active Order Title, Category & Background Editor */}
@@ -25516,7 +26990,47 @@ function MainOperatorConsole({
               )}
 
               {/* High-Legibility Color-Coded Slide Cards Area */}
-              <div className="pro-unified-scroll" ref={proUnifiedScrollRef}>
+              <div
+                className="pro-unified-scroll"
+                ref={proUnifiedScrollRef}
+                onScroll={() => {
+                  if (isFocusedDeckView && !searchQuery.trim()) return;
+                  if (continuousScrollRafRef.current !== null) return;
+                  continuousScrollRafRef.current = window.requestAnimationFrame(
+                    () => {
+                      continuousScrollRafRef.current = null;
+                      const scroller = proUnifiedScrollRef.current;
+                      if (!scroller) return;
+                      const scrollerTop = scroller.getBoundingClientRect().top;
+                      const sectionNodes =
+                        scroller.querySelectorAll<HTMLElement>(
+                          "[data-section-group-id]"
+                        );
+                      let matchedId: string | null = null;
+                      for (let i = 0; i < sectionNodes.length; i += 1) {
+                        const node = sectionNodes[i];
+                        const rect = node.getBoundingClientRect();
+                        if (rect.bottom > scrollerTop + 56) {
+                          matchedId = node.getAttribute(
+                            "data-section-group-id"
+                          );
+                          break;
+                        }
+                      }
+                      if (!matchedId && sectionNodes.length > 0) {
+                        matchedId = sectionNodes[
+                          sectionNodes.length - 1
+                        ].getAttribute("data-section-group-id");
+                      }
+                      if (matchedId) {
+                        setContinuousTopDeckId((prev) =>
+                          prev === matchedId ? prev : matchedId
+                        );
+                      }
+                    }
+                  );
+                }}
+              >
                 {(() => {
                   const hasActiveSearch = searchQuery.trim().length > 0;
                   const stageDeckGroups =
@@ -25620,49 +27134,21 @@ function MainOperatorConsole({
                                     className="pro-section-title"
                                     style={{ cursor: "pointer" }}
                                     onClick={() => handleSelectDeck(deckGroup)}
-                                    onDoubleClick={() => {
-                                      setActiveDeckId(deckGroup.id);
-                                      setIsEditingDeckMeta((v) => !v);
-                                    }}
+                                    onDoubleClick={() =>
+                                      openInlineEditWorkspace(
+                                        deckGroup.slides[0]?.id ?? null,
+                                        deckGroup.id
+                                      )
+                                    }
                                   >
                                     {deckGroup.title}
                                   </span>
                                   <span className="deck-count-badge">
-                                    {deckGroup.slides.length} 슬라이드
+                                    {deckGroup.slides.length}장
                                   </span>
                                 </div>
 
                                 <div className="pro-section-header-right">
-                                  <select
-                                    className="compact-select"
-                                    style={{
-                                      height: "28px",
-                                      padding: "0 7px",
-                                    }}
-                                    value={
-                                      deckGroup.textAlign ||
-                                      textAlign ||
-                                      "center"
-                                    }
-                                    onChange={(e) =>
-                                      handleDeckStylePatch(
-                                        deckGroup.id,
-                                        {
-                                          textAlign: e.target.value as
-                                            | "center"
-                                            | "left"
-                                            | "right",
-                                        },
-                                        true,
-                                        true
-                                      )
-                                    }
-                                  >
-                                    <option value="center">정렬·중앙</option>
-                                    <option value="left">정렬·좌측</option>
-                                    <option value="right">정렬·우측</option>
-                                  </select>
-
                                   <div className="pro-bg-cue-pill">
                                     <VisualMediaCueThumb
                                       media={sectionBgItem}
@@ -25695,38 +27181,17 @@ function MainOperatorConsole({
                                   <button
                                     type="button"
                                     className="mini-slot-btn"
-                                    style={{ height: "28px" }}
+                                    style={{ height: "27px", padding: "0 9px" }}
                                     onClick={() =>
-                                      handleAddSingleSlide(deckGroup.id)
+                                      openInlineEditWorkspace(
+                                        deckGroup.slides[0]?.id ?? null,
+                                        deckGroup.id
+                                      )
                                     }
+                                    title="이 순서의 자막·스타일 편집 화면 열기"
                                   >
-                                    + 슬라이드
+                                    편집
                                   </button>
-
-                                  <button
-                                    type="button"
-                                    className="mini-slot-btn pro-sec-blank-btn"
-                                    style={{ height: "28px" }}
-                                    onClick={() =>
-                                      handleInsertBlankSlide(deckGroup.id)
-                                    }
-                                  >
-                                    + 빈 슬라이드
-                                  </button>
-
-                                  {decks.length > 1 && (
-                                    <button
-                                      type="button"
-                                      className="studio-icon-btn"
-                                      style={{ width: "28px", height: "28px" }}
-                                      title="이 순서 삭제"
-                                      onClick={() =>
-                                        handleDeleteActiveDeck(deckGroup.id)
-                                      }
-                                    >
-                                      <WinCloseSvg size={10} />
-                                    </button>
-                                  )}
                                 </div>
                               </div>
                             )}
@@ -25772,31 +27237,37 @@ function MainOperatorConsole({
                                 );
                                 const fontScale = Number(
                                   Math.max(
-                                    0.75,
-                                    Math.min(1.45, slideEff.fontSize / 50)
+                                    0.68,
+                                    Math.min(
+                                      0.96,
+                                      0.78 +
+                                        ((slideEff.fontSize - 50) / 50) * 0.18
+                                    )
                                   ).toFixed(3)
                                 );
                                 const cardPreviewFontSizeCss =
-                                  fontScale === 1
+                                  slideEff.fontSize === -1
                                     ? "clamp(13px, 1vw, 15px)"
                                     : `clamp(${(13 * fontScale).toFixed(1)}px, ${(
-                                        1.0 * fontScale
+                                        0.86 * fontScale
                                       ).toFixed(2)}vw, ${(
-                                        15 * fontScale
+                                        14.2 * fontScale
                                       ).toFixed(1)}px)`;
                                 const isDropBefore =
                                   isDragOver && dragOverSlidePos !== "after";
                                 const isDropAfter =
                                   isDragOver && dragOverSlidePos === "after";
                                 const slideBgKindLabel = isVideoCueCard
-                                  ? "전면 유성"
+                                  ? "전면 영상"
                                   : slideCustomBg
-                                    ? "개별 배경"
+                                    ? slideCustomBg.mediaKind === "video"
+                                      ? "개별 영상"
+                                      : "개별 배경"
                                     : effectiveSlideBg?.mediaKind === "video"
-                                      ? "영상"
+                                      ? "배경 영상"
                                       : effectiveSlideBg?.presetTheme
-                                        ? "모션"
-                                        : "이미지";
+                                        ? "모션 배경"
+                                        : "배경 이미지";
                                 const slideFooterRightLabel = slideBgKindLabel;
 
                                 return (
@@ -25836,10 +27307,18 @@ function MainOperatorConsole({
                                       });
                                     }}
                                     onDoubleClick={(e) =>
-                                      openSlideEditorWindow(slide.id, e)
+                                      openInlineEditWorkspace(
+                                        slide.id,
+                                        deckGroup.id,
+                                        e
+                                      )
                                     }
                                     className={`slide-card ${toneClass} ${
                                       isVideoCueCard ? "is-video-cue" : ""
+                                    } ${
+                                      Boolean(slideCustomBg) || isVideoCueCard
+                                        ? "has-bg-override"
+                                        : ""
                                     } ${isLive ? "is-active" : ""} ${
                                       isMultiSelectedSlide
                                         ? "is-multi-selected"
@@ -25849,7 +27328,7 @@ function MainOperatorConsole({
                                     } ${isDropBefore ? "is-drop-before" : ""} ${
                                       isDropAfter ? "is-drop-after" : ""
                                     }`}
-                                    title="클릭: 즉시 송출 · 더블클릭: 슬라이드 편집 창 · Shift/Ctrl+클릭: 다중 선택 · 우클릭: 메뉴 · 드래그: 위치 이동"
+                                    title="클릭: 즉시 송출 · 더블클릭: 편집·스타일 열기 · Shift/Ctrl+클릭: 다중 선택 · 우클릭: 메뉴"
                                     onClick={(e) => {
                                       if (
                                         pointerDownSlideRef.current?.didDrag ||
@@ -25933,81 +27412,6 @@ function MainOperatorConsole({
                                       </div>
                                     )}
 
-                                    {/* Subtle Always-Visible Slide Background Visual Preview Underlay */}
-                                    {!isEditing && (
-                                      <div
-                                        className={`slide-bg-cue-strip ${
-                                          isVideoCueCard
-                                            ? "is-video-cue-underlay"
-                                            : "is-lyric-underlay"
-                                        }`}
-                                      >
-                                        <VisualMediaCueThumb
-                                          media={effectiveSlideBg}
-                                          width={240}
-                                          height={135}
-                                          className="slide-bg-visual-thumb"
-                                        />
-                                      </div>
-                                    )}
-
-                                    {/* Clean Top Header: Small Colored Section Label Badge on Left, 'LIVE 송출 중' Badge on Active Right */}
-                                    <div className="slide-card-header">
-                                      <div className="slide-card-header-left">
-                                        <span
-                                          className={`slide-tag-badge ${tagClass}`}
-                                          title={slide.section_tag}
-                                        >
-                                          {formatSlideSectionBadgeLabel(
-                                            slide.section_tag,
-                                            index
-                                          )}
-                                        </span>
-                                        <span className="slide-seq-pill">
-                                          #{index + 1}
-                                        </span>
-                                      </div>
-
-                                      <div
-                                        className="slide-card-actions"
-                                        onClick={(e) => e.stopPropagation()}
-                                      >
-                                        {isLive && (
-                                          <span
-                                            className="slide-live-status-badge"
-                                            title="현재 실시간 송출 중인 슬라이드"
-                                          >
-                                            <span className="slide-live-status-dot" />
-                                            <span>LIVE 송출 중</span>
-                                          </span>
-                                        )}
-                                        <button
-                                          type="button"
-                                          className="slide-hover-edit-btn"
-                                          title="슬라이드 편집 창 열기"
-                                          aria-label="슬라이드 편집"
-                                          onClick={(e) =>
-                                            openSlideEditorWindow(slide.id, e)
-                                          }
-                                        >
-                                          <BroadcastEditPencilSvg size={11} />
-                                        </button>
-                                        {deckGroup.slides.length > 1 && (
-                                          <button
-                                            type="button"
-                                            className="slide-hover-del-btn"
-                                            title="슬라이드 삭제"
-                                            aria-label="슬라이드 삭제"
-                                            onClick={(e) =>
-                                              handleDeleteSlide(slide.id, e)
-                                            }
-                                          >
-                                            <WinCloseSvg size={10} />
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-
                                     {isEditing ? (
                                       <div
                                         className="slide-edit-box"
@@ -26068,7 +27472,7 @@ function MainOperatorConsole({
                                         >
                                           <button
                                             type="button"
-                                            className="btn-pill primary-indigo"
+                                            className="btn-pill is-neutral-active"
                                             style={{
                                               height: "30px",
                                               fontSize: "13px",
@@ -26081,126 +27485,189 @@ function MainOperatorConsole({
                                           </button>
                                         </div>
                                       </div>
-                                    ) : isVideoCueCard ? (
-                                      <div className="video-cue-center-callout">
-                                        <div className="video-cue-title-line">
-                                          <StudioFilmSvg size={13} />
-                                          <span
-                                            style={{
-                                              overflow: "hidden",
-                                              textOverflow: "ellipsis",
-                                              whiteSpace: "nowrap",
-                                              marginLeft: "4px",
-                                            }}
-                                          >
-                                            {slide.videoCueTitle ||
-                                              stripMediaFileExt(
-                                                effectiveSlideBg?.name ||
-                                                  deckGroup.title
-                                              )}
-                                          </span>
-                                        </div>
-                                        <div className="video-cue-sub-line">
-                                          전면 영상 · 클릭 시 유성 송출
-                                          {effectiveSlideBg?.durationLabel
-                                            ? ` · ${effectiveSlideBg.durationLabel}`
-                                            : ""}
-                                        </div>
-                                      </div>
                                     ) : (
-                                      <div
-                                        className="slide-lyric-preview"
-                                        style={{
-                                          fontSize: cardPreviewFontSizeCss,
-                                          fontFamily: formatCssFontFamilyStack(
-                                            slideEff.fontFamily
-                                          ),
-                                          color:
-                                            uiTheme === "light" &&
-                                            slideEff.textColor?.toUpperCase() ===
-                                              "#FFFFFF"
-                                              ? undefined
-                                              : slideEff.textColor || undefined,
-                                          textAlign:
-                                            slideEff.textAlign || "center",
-                                          justifyContent:
-                                            slideEff.textAlign === "left"
-                                              ? "flex-start"
-                                              : slideEff.textAlign === "right"
-                                                ? "flex-end"
-                                                : "center",
-                                        }}
-                                      >
-                                        {slide.lyric_text.trim() ? (
-                                          <span className="slide-lyric-balanced-text">
-                                            {slide.lyric_text
-                                              .split(/\r?\n/)
-                                              .map((lyricLine, lineIdx) => (
-                                                <span
-                                                  key={lineIdx}
-                                                  className="slide-lyric-line"
-                                                >
-                                                  {lyricLine || "\u00A0"}
-                                                </span>
-                                              ))}
-                                          </span>
-                                        ) : (
-                                          <span
-                                            style={{
-                                              color: "var(--text-muted)",
-                                              fontSize: "13px",
-                                              fontWeight: 600,
-                                            }}
+                                      <>
+                                        {/* Top: Pure 16:9 Lyric + Background Preview (Zero Floating Section/Live Badges) */}
+                                        <div className="pro-slide-stage-16-9">
+                                          <div
+                                            className={`slide-bg-cue-strip ${
+                                              isVideoCueCard
+                                                ? "is-video-cue-underlay"
+                                                : "is-lyric-underlay"
+                                            }`}
                                           >
-                                            [빈 슬라이드 · 배경만 송출]
-                                          </span>
-                                        )}
-                                      </div>
-                                    )}
+                                            <VisualMediaCueThumb
+                                              media={effectiveSlideBg}
+                                              width={260}
+                                              height={146}
+                                              className="slide-bg-visual-thumb"
+                                            />
+                                          </div>
 
-                                    {/* Always-Visible Bottom Background Media Footer Strip */}
-                                    {!isEditing && (
-                                      <div
-                                        className="slide-card-footer"
-                                        title={`적용된 배경 미디어: ${
-                                          effectiveSlideBg?.name || "기본 배경"
-                                        }${
-                                          slideCustomBg
-                                            ? " (이 슬라이드 개별 배경)"
-                                            : sectionBgItem
-                                              ? " (순서 배경)"
-                                              : " (기본 송출 배경)"
-                                        }`}
-                                      >
-                                        <div className="slide-footer-bg-left">
-                                          <VisualMediaCueThumb
-                                            media={effectiveSlideBg}
-                                            width={24}
-                                            height={14}
-                                            className="slide-footer-bg-thumb"
-                                          />
-                                          <span className="slide-footer-bg-name">
-                                            {stripMediaFileExt(
-                                              effectiveSlideBg?.name ||
-                                                "기본 배경"
+                                          <div
+                                            className="pro-slide-hover-tools"
+                                            onClick={(e) => e.stopPropagation()}
+                                          >
+                                            <button
+                                              type="button"
+                                              className="slide-hover-edit-btn"
+                                              title="편집 · 스타일 열기"
+                                              aria-label="슬라이드 편집"
+                                              onClick={(e) =>
+                                                openInlineEditWorkspace(
+                                                  slide.id,
+                                                  deckGroup.id,
+                                                  e
+                                                )
+                                              }
+                                            >
+                                              <BroadcastEditPencilSvg size={11} />
+                                            </button>
+                                            {deckGroup.slides.length > 1 && (
+                                              <button
+                                                type="button"
+                                                className="slide-hover-del-btn"
+                                                title="슬라이드 삭제"
+                                                aria-label="슬라이드 삭제"
+                                                onClick={(e) =>
+                                                  handleDeleteSlide(slide.id, e)
+                                                }
+                                              >
+                                                <WinCloseSvg size={10} />
+                                              </button>
                                             )}
-                                            {effectiveSlideBg?.durationLabel
-                                              ? ` · ${effectiveSlideBg.durationLabel}`
-                                              : ""}
-                                          </span>
+                                          </div>
+
+                                          {isVideoCueCard ? (
+                                            <div className="video-cue-center-callout">
+                                              <div className="video-cue-title-line">
+                                                <StudioFilmSvg size={13} />
+                                                <span
+                                                  style={{
+                                                    overflow: "hidden",
+                                                    textOverflow: "ellipsis",
+                                                    whiteSpace: "nowrap",
+                                                    marginLeft: "4px",
+                                                  }}
+                                                >
+                                                  {slide.videoCueTitle ||
+                                                    stripMediaFileExt(
+                                                      effectiveSlideBg?.name ||
+                                                        deckGroup.title
+                                                    )}
+                                                </span>
+                                              </div>
+                                              <div className="video-cue-sub-line">
+                                                전면 영상 · 클릭 시 유성 송출
+                                                {effectiveSlideBg?.durationLabel
+                                                  ? ` · ${effectiveSlideBg.durationLabel}`
+                                                  : ""}
+                                              </div>
+                                            </div>
+                                          ) : (
+                                            <div
+                                              className={`slide-lyric-preview pos-card-${
+                                                slideEff.positionAlign ||
+                                                "center"
+                                              }`}
+                                              style={{
+                                                fontSize: cardPreviewFontSizeCss,
+                                                fontFamily:
+                                                  formatCssFontFamilyStack(
+                                                    slideEff.fontFamily
+                                                  ),
+                                                color:
+                                                  uiTheme === "light" &&
+                                                  slideEff.textColor?.toUpperCase() ===
+                                                    "#FFFFFF"
+                                                    ? undefined
+                                                    : slideEff.textColor ||
+                                                      undefined,
+                                                textAlign:
+                                                  slideEff.textAlign ||
+                                                  "center",
+                                                justifyContent:
+                                                  slideEff.textAlign === "left"
+                                                    ? "flex-start"
+                                                    : slideEff.textAlign ===
+                                                        "right"
+                                                      ? "flex-end"
+                                                      : "center",
+                                              }}
+                                            >
+                                              {slide.lyric_text.trim() ? (
+                                                <span className="slide-lyric-balanced-text">
+                                                  {slide.lyric_text
+                                                    .split(/\r?\n/)
+                                                    .map(
+                                                      (lyricLine, lineIdx) => (
+                                                        <span
+                                                          key={lineIdx}
+                                                          className="slide-lyric-line"
+                                                        >
+                                                          {lyricLine ||
+                                                            "\u00A0"}
+                                                        </span>
+                                                      )
+                                                    )}
+                                                </span>
+                                              ) : (
+                                                <span
+                                                  style={{
+                                                    color: "var(--text-muted)",
+                                                    fontSize: "12.5px",
+                                                    fontWeight: 600,
+                                                  }}
+                                                >
+                                                  [빈 슬라이드]
+                                                </span>
+                                              )}
+                                            </div>
+                                          )}
                                         </div>
-                                        <span
-                                          className={`slide-footer-bg-tag ${
-                                            isVideoCueCard
-                                              ? "is-foreground-cue"
-                                              : slideCustomBg
-                                                ? "is-custom"
-                                                : ""
+
+                                        {/* Bottom: 22px ProPresenter Integrated Color-Coded Footer Bar */}
+                                        <div
+                                          className={`slide-card-footer pro-integrated-slide-footer ${tagClass}`}
+                                          title={`#${index + 1} ${formatSlideSectionBadgeLabel(
+                                            slide.section_tag,
+                                            index
+                                          )} · 배경: ${
+                                            effectiveSlideBg?.name ||
+                                            "기본 배경"
                                           }`}
                                         >
-                                          {slideFooterRightLabel}
-                                        </span>
-                                      </div>
+                                          <div className="pro-slide-footer-left">
+                                            <span className="pro-slide-footer-num">
+                                              {index + 1}
+                                            </span>
+                                            <span className="pro-slide-footer-part">
+                                              {formatSlideSectionBadgeLabel(
+                                                slide.section_tag,
+                                                index
+                                              )}
+                                            </span>
+                                          </div>
+
+                                          {(Boolean(slideCustomBg) ||
+                                            isVideoCueCard) && (
+                                            <div className="pro-slide-footer-override">
+                                              <VisualMediaCueThumb
+                                                media={effectiveSlideBg}
+                                                width={18}
+                                                height={11}
+                                                className="slide-footer-bg-thumb"
+                                              />
+                                              <span className="slide-footer-bg-name">
+                                                {stripMediaFileExt(
+                                                  effectiveSlideBg?.name ||
+                                                    slideFooterRightLabel
+                                                )}
+                                              </span>
+                                            </div>
+                                          )}
+                                        </div>
+                                      </>
                                     )}
                                   </div>
                                 );
@@ -26310,10 +27777,6 @@ function MainOperatorConsole({
 
                 <div className="media-bin-header broadcast-media-header">
                   <div className="media-bin-header-left">
-                    <span className="broadcast-media-title">
-                      배경 미디어 <span className="media-title-sub">&amp; 자막 소스</span>
-                    </span>
-
                     <div className="segmented-group media-bin-tabs">
                       <button
                         type="button"
@@ -26366,19 +27829,12 @@ function MainOperatorConsole({
                         <button
                           type="button"
                           className="btn-pill media-bin-action-btn"
-                          onClick={() => openSubtitlePlateStudio("presets")}
-                        >
-                          자막배경 디자인
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-pill media-bin-action-btn"
                           onClick={() =>
                             invoke("open_source_folder").catch(() => {})
                           }
                           title="파일 탐색기에서 source 폴더를 엽니다"
                         >
-                          source 폴더
+                          폴더
                         </button>
                       </>
                     )}
@@ -26390,22 +27846,15 @@ function MainOperatorConsole({
                           className="btn-pill media-bin-action-btn"
                           onClick={() => handlePickSubtitlePlateImages(true)}
                         >
-                          <SubtitlePlateStudioIconSvg size={12} />
-                          <span>+ 내 PC 자막바 추가</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-pill media-bin-action-btn"
-                          onClick={() => openSubtitlePlateStudio("builder")}
-                        >
-                          + 커스텀 제작
+                          <BroadcastPlusSvg size={12} />
+                          <span>자막바 이미지</span>
                         </button>
                         <button
                           type="button"
                           className="btn-pill media-bin-action-btn"
                           onClick={() => openSubtitlePlateStudio("presets")}
                         >
-                          자막배경 디자인
+                          스튜디오
                         </button>
                       </>
                     )}
@@ -26801,13 +28250,9 @@ function MainOperatorConsole({
             </div>
             )}
 
-            {/* RIGHT BROADCAST MONITOR & CONTROLS COLUMN (360px Fixed) */}
+            {/* RIGHT BROADCAST MONITOR & CONTROLS COLUMN (Clean ProPresenter Flat Surface — Zero Nested Box Headers) */}
             <aside className="right-column broadcast-right-column">
-              <div className="broadcast-right-heading">
-                송출 모니터 및 퀵 컨트롤
-              </div>
-
-              {/* Block 1: 실시간 송출 모니터 + Program Timecode & VU Meter */}
+              {/* Block 1: 실시간 16:9 송출 모니터 + Program Timecode */}
               {(() => {
                 const isProgramOnAir =
                   (!isTextCleared && Boolean(currentLiveSlide)) ||
@@ -26837,28 +28282,7 @@ function MainOperatorConsole({
                     : 2;
 
                 return (
-                  <div className="inspector-block broadcast-inspector-card">
-                    <div className="broadcast-card-header">
-                      <span className="broadcast-card-title">
-                        실시간 송출 모니터
-                      </span>
-                      <span
-                        className="mono-tag"
-                        style={{
-                          fontSize: "12.5px",
-                          color: "var(--text-muted)",
-                          fontWeight: 700,
-                        }}
-                      >
-                        {anyFullscreenOutput
-                          ? "16:9 · 전체화면"
-                          : activePlaybackRole === "foreground" &&
-                              activeMediaKind === "video"
-                            ? "16:9 · 전면 영상"
-                            : "16:9 PGM"}
-                      </span>
-                    </div>
-
+                  <div className="inspector-block broadcast-inspector-card is-flat-section">
                     <div ref={previewStageRef} className="preview-16-9">
                       <LivePreviewMediaLayer
                         mediaKind={activeMediaKind}
@@ -26866,21 +28290,19 @@ function MainOperatorConsole({
                         presetClass={activePresetClass}
                         playbackRole={activePlaybackRole}
                         endBehavior={activeEndBehavior}
+                        playbackRate={videoPlaybackRate}
                       />
 
                       <div className="preview-top-hud-overlay">
                         <span />
-                        <span
-                          className="media-type-pill"
-                          style={{
-                            maxWidth: "180px",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {stripMediaFileExt(activeVideoName)}
-                        </span>
+                        {activeVideoName.trim().length > 0 && (
+                          <span
+                            className="media-type-pill preview-hud-filename-pill"
+                            title={stripMediaFileExt(activeVideoName)}
+                          >
+                            {stripMediaFileExt(activeVideoName)}
+                          </span>
+                        )}
                       </div>
 
                       <ProportionalSubtitleStage
@@ -26890,22 +28312,35 @@ function MainOperatorConsole({
                       />
                     </div>
 
-                    {/* Broadcast Program 1 Status, Timecode & Multi-Bar LED VU Meter */}
+                    {/* Broadcast Program 1 Status, Timecode, Video Speed & Multi-Bar LED VU Meter */}
                     <div className="broadcast-program-strip">
-                      <span className="program-ch-pill">PROGRAM 1</span>
+                      <span className="program-ch-pill">PGM 1</span>
                       <span className="program-timecode-readout">
                         {activeMediaKind === "video"
                           ? formatTimecodeHhMmSs(liveVideoCurSec)
                           : formatWallClockHhMmSs(programClockMs)}
                       </span>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "7px",
-                          flexShrink: 0,
-                        }}
-                      >
+                      <div className="broadcast-program-strip-right">
+                        {activeMediaKind === "video" && (
+                          <select
+                            className="program-speed-select"
+                            value={Number(videoPlaybackRate.toFixed(2))}
+                            onChange={(e) =>
+                              sendVideoTransportCommand(
+                                "set_playback_rate",
+                                Number(e.target.value)
+                              )
+                            }
+                            title="배경·전면 동영상 실시간 재생 속도 조절 (0.5x ~ 2.0x)"
+                          >
+                            <option value={0.5}>0.5x</option>
+                            <option value={0.75}>0.75x</option>
+                            <option value={1}>1.0x</option>
+                            <option value={1.25}>1.25x</option>
+                            <option value={1.5}>1.5x</option>
+                            <option value={2}>2.0x</option>
+                          </select>
+                        )}
                         {activeMediaKind === "video" &&
                           activePlaybackRole === "background" && (
                             <button
@@ -26916,7 +28351,7 @@ function MainOperatorConsole({
                               onClick={() =>
                                 setIsBgTransportExpanded((v) => !v)
                               }
-                              title="배경 루프 영상 재생 · 타임라인 탐색 · 종료 동작 제어 열기/접기"
+                              title="배경 루프 영상 재생 · 속도 · 타임라인 탐색 · 종료 동작 제어 열기/접기"
                             >
                               <span>영상 제어</span>
                               <BroadcastChevronSvg
@@ -27115,67 +28550,97 @@ function MainOperatorConsole({
                                 +5s
                               </button>
                             </div>
+                          </div>
 
-                            <div className="transport-audio-group">
-                              <button
-                                type="button"
-                                className={`transport-btn ${
-                                  !transportMuted && transportVolume > 0
-                                    ? "is-unmuted"
-                                    : ""
-                                }`}
-                                onClick={() =>
-                                  sendVideoTransportCommand(
-                                    "set_muted",
-                                    transportMuted ? 0 : 1
-                                  )
-                                }
-                                title={
-                                  transportMuted
-                                    ? "송출 오디오 켜기"
-                                    : "송출 오디오 음소거"
-                                }
-                              >
-                                <StudioVolumeSvg
-                                  muted={
-                                    transportMuted || transportVolume <= 0
+                          {activePlaybackRole === "foreground" && (
+                            <div className="transport-audio-row">
+                              <span className="transport-end-label">음량</span>
+                              <div className="transport-audio-group">
+                                <button
+                                  type="button"
+                                  className={`transport-btn ${
+                                    !transportMuted && transportVolume > 0
+                                      ? "is-unmuted"
+                                      : ""
+                                  }`}
+                                  onClick={() =>
+                                    sendVideoTransportCommand(
+                                      "set_muted",
+                                      transportMuted ? 0 : 1
+                                    )
                                   }
-                                  size={13}
+                                  title={
+                                    transportMuted
+                                      ? "송출 오디오 켜기"
+                                      : "송출 오디오 음소거"
+                                  }
+                                >
+                                  <StudioVolumeSvg
+                                    muted={
+                                      transportMuted || transportVolume <= 0
+                                    }
+                                    size={13}
+                                  />
+                                </button>
+                                <input
+                                  type="range"
+                                  className="transport-vol-slider"
+                                  min={0}
+                                  max={100}
+                                  step={1}
+                                  value={effectiveVolPct}
+                                  onChange={(e) => {
+                                    const pct = Number(e.target.value);
+                                    sendVideoTransportCommand(
+                                      "set_volume",
+                                      pct / 100
+                                    );
+                                  }}
                                 />
-                              </button>
-                              <input
-                                type="range"
-                                className="transport-vol-slider"
-                                min={0}
-                                max={100}
-                                step={1}
-                                value={effectiveVolPct}
-                                onChange={(e) => {
-                                  const pct = Number(e.target.value);
-                                  sendVideoTransportCommand(
-                                    "set_volume",
-                                    pct / 100
-                                  );
-                                }}
-                              />
-                              <span className="transport-vol-pct">
-                                {effectiveVolPct}%
-                              </span>
+                                <span className="transport-vol-pct">
+                                  {effectiveVolPct}%
+                                </span>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="transport-speed-row">
+                            <span className="transport-end-label">속도</span>
+                            <div className="transport-speed-grid">
+                              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rateOpt) => {
+                                const isRateActive =
+                                  Math.abs(videoPlaybackRate - rateOpt) < 0.03;
+                                return (
+                                  <button
+                                    key={rateOpt}
+                                    type="button"
+                                    className={`transport-speed-btn ${
+                                      isRateActive ? "is-selected" : ""
+                                    }`}
+                                    onClick={() =>
+                                      sendVideoTransportCommand(
+                                        "set_playback_rate",
+                                        rateOpt
+                                      )
+                                    }
+                                    title={`동영상 재생 속도 ${rateOpt}배속`}
+                                  >
+                                    {rateOpt === 1 ? "1.0x" : `${rateOpt}x`}
+                                  </button>
+                                );
+                              })}
                             </div>
                           </div>
 
                           <div className="transport-end-row">
                             <span className="transport-end-label">
-                              종료 후 동작
+                              종료 후
                             </span>
-                            <div
-                              className="segmented-group"
-                              style={{ flex: 1, display: "flex" }}
-                            >
+                            <div className="segmented-group transport-end-seg">
                               {(
                                 [
-                                  { id: "freeze", label: "끝나면 정지" },
-                                  { id: "black", label: "끝나면 블랙" },
+                                  { id: "freeze", label: "정지 유지" },
+                                  { id: "black", label: "블랙 전환" },
                                   { id: "loop", label: "반복 재생" },
                                 ] as const
                               ).map((opt) => (
@@ -27187,7 +28652,6 @@ function MainOperatorConsole({
                                       ? "is-selected"
                                       : ""
                                   }`}
-                                  style={{ flex: 1, fontSize: "12.5px" }}
                                   onClick={() =>
                                     sendVideoTransportCommand(
                                       "set_end_behavior",
@@ -27208,179 +28672,862 @@ function MainOperatorConsole({
                 );
               })()}
 
-              {/* Block 2: 송출 마스터 컨트롤 (2x2 Tactile Grid + Multi-Monitor Matrix) */}
-              <div className="inspector-block broadcast-inspector-card">
-                <div className="broadcast-card-header">
-                  <span className="broadcast-card-title">송출 마스터 컨트롤</span>
-                  <span className="live-dot-badge">
-                    연결 {Math.max(1, monitors.length)}대
-                  </span>
-                </div>
+              {/* Block 2: 송출 마스터 & 레이어별 개별 클리어 패드 (ProPresenter PreviewClearActionControl Pattern) */}
+              {(() => {
+                const isSlideLayerLive =
+                  !isTextCleared &&
+                  Boolean(currentLiveSlide) &&
+                  !Boolean(stageOverlay.isLogoScreenActive);
+                const isSlideLayerPaused =
+                  isTextCleared &&
+                  activeSlideId !== null &&
+                  !Boolean(stageOverlay.isLogoScreenActive);
+                const isBackgroundLayerLive = Boolean(
+                  activeMediaId || activeMediaUrl || activePresetClass
+                );
+                const isOverlayLayerLive = Boolean(
+                  stageOverlay.isCountdownActive || stageOverlay.isNoticeActive
+                );
+                const isLogoLayerLive = Boolean(stageOverlay.isLogoScreenActive);
+                const isAnyLayerLive =
+                  isSlideLayerLive ||
+                  isBackgroundLayerLive ||
+                  isOverlayLayerLive ||
+                  isLogoLayerLive;
 
-                <div className="broadcast-master-2x2">
-                  <button
-                    type="button"
-                    className={`broadcast-master-btn ${
-                      anyFullscreenOutput ? "is-live-active" : ""
-                    }`}
-                    onClick={() => {
-                      if (anyFullscreenOutput) {
-                        void handleMultiChannelControl("hide_all", 0, 0);
-                        setIsOutputFullscreen(false);
-                      } else if (monitors.length > 1) {
-                        void handleMultiChannelControl(
-                          "broadcast_all_connected",
-                          0,
-                          0
-                        );
-                      } else {
-                        void handleToggleFullscreen();
-                      }
-                    }}
-                    title={
-                      anyFullscreenOutput
-                        ? "현재 전체화면 송출 중인 모든 디스플레이를 해제합니다"
-                        : "연결된 외부 송출 모니터(프로젝터/LED)로 즉시 전체화면 송출을 시작합니다"
-                    }
-                  >
-                    <BroadcastSwitchScreenSvg size={14} />
-                    <span>
-                      {anyFullscreenOutput ? "전체화면 해제" : "송출 화면 전환"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`broadcast-master-btn ${
-                      stageOverlay.isCountdownActive ||
-                      stageOverlay.isNoticeActive ||
-                      isStageOverlayBarOpen
-                        ? "is-panel-open"
-                        : ""
-                    }`}
-                    onClick={() => {
-                      if (activeMainTab !== "worship") {
-                        setActiveMainTab("worship");
-                      }
-                      setIsStageOverlayBarOpen((v) => !v);
-                    }}
-                    title="예배 시작 카운트다운 타이머 및 긴급 공지 안내 자막 오버레이 제어바를 엽니다"
-                  >
-                    <BroadcastOverlayLayerSvg size={14} />
-                    <span>
-                      {stageOverlay.isCountdownActive
-                        ? `타이머 ${formatCountdownMmSs(
-                            (stageOverlay.countdownTargetEpochMs ??
-                              overlayNowEpochMs) - overlayNowEpochMs
-                          )}`
-                        : stageOverlay.isNoticeActive
-                          ? "긴급 공지 ON"
-                          : "자막 오버레이"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`broadcast-master-btn ${
-                      isTextCleared ? "is-blackout-active" : ""
-                    }`}
-                    onClick={() => {
-                      if (!isTextCleared) {
-                        handleClearTextOnly();
-                      } else {
-                        const restoreMatch =
-                          (activeSlideId !== null
-                            ? findSlideAcrossDecks(activeSlideId)
-                            : null) ||
-                          (activeDeck.slides[0]
-                            ? { deck: activeDeck, slide: activeDeck.slides[0] }
-                            : null);
-                        if (restoreMatch) {
-                          activateSlideWithMediaCue(
-                            restoreMatch.slide,
-                            restoreMatch.deck
-                          );
+                return (
+                  <div className="inspector-block broadcast-inspector-card is-flat-section">
+                    {/* Top Row: Screen Output Switch & F3 Church Logo Standby */}
+                    <div className="broadcast-master-2x2">
+                      <button
+                        type="button"
+                        className={`broadcast-master-btn ${
+                          anyFullscreenOutput ? "is-live-active" : ""
+                        }`}
+                        onClick={() => {
+                          if (anyFullscreenOutput) {
+                            void handleMultiChannelControl("hide_all", 0, 0);
+                            setIsOutputFullscreen(false);
+                          } else if (monitors.length > 1) {
+                            void handleMultiChannelControl(
+                              "broadcast_all_connected",
+                              0,
+                              0
+                            );
+                          } else {
+                            void handleToggleFullscreen();
+                          }
+                        }}
+                        title={
+                          anyFullscreenOutput
+                            ? "현재 전체화면 송출 중인 모든 디스플레이를 해제합니다"
+                            : "연결된 외부 송출 모니터(프로젝터/LED)로 즉시 전체화면 송출을 시작합니다"
                         }
-                      }
-                    }}
-                    title={
-                      isTextCleared
-                        ? "현재 자막 숨김(블랙아웃) 활성 상태입니다 — 클릭하면 선택된 슬라이드 자막을 다시 송출합니다 (단축키: F1)"
-                        : "배경 영상은 유지한 채 자막만 즉시 숨깁니다 (단축키: F1)"
-                    }
+                      >
+                        <BroadcastSwitchScreenSvg size={13} />
+                        <span className="layer-clear-btn-text">
+                          {anyFullscreenOutput
+                            ? "전체화면 해제"
+                            : "송출 화면 전환"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`broadcast-master-btn ${
+                          isLogoLayerLive ? "is-logo-standby-active" : ""
+                        }`}
+                        onClick={() => handleToggleLogoScreen()}
+                        title="예배 전·후 교회 공식 로고 대기화면을 송출하거나 해제합니다 (단축키: F3 · 슬라이드 클릭 시 자동 해제)"
+                      >
+                        <svg
+                          className="ws-svg-icon layer-clear-svg"
+                          viewBox="0 0 16 16"
+                          width="13"
+                          height="13"
+                          aria-hidden="true"
+                        >
+                          <circle cx="8" cy="8" r="6" />
+                          <path d="M8 4.6v6.8M5.6 7h4.8" />
+                        </svg>
+                        <span className="layer-clear-btn-text">
+                          {isLogoLayerLive ? "로고 송출 중" : "교회 로고"}
+                        </span>
+                        <span className="layer-clear-kbd">F3</span>
+                      </button>
+                    </div>
+
+                    {/* Bottom 2x2 Grid: ProPresenter Clear Bar Switcher Buttons */}
+                    <div className="broadcast-layer-clear-grid" style={{ marginTop: "6px" }}>
+                      <button
+                        type="button"
+                        className={`layer-clear-btn ${
+                          isSlideLayerLive
+                            ? "is-layer-live"
+                            : isSlideLayerPaused
+                              ? "is-layer-paused"
+                              : ""
+                        }`}
+                        onClick={handleToggleSlideLayerClear}
+                        title={
+                          isSlideLayerPaused
+                            ? "현재 자막만 숨겨진 상태입니다 — 클릭하면 선택된 슬라이드 자막을 다시 띄웁니다 (단축키: F1)"
+                            : "배경 영상·타이머·공지는 그대로 유지하고 자막만 즉시 숨깁니다 (단축키: F1)"
+                        }
+                      >
+                        <svg
+                          className="ws-svg-icon layer-clear-svg"
+                          viewBox="0 0 16 16"
+                          width="13"
+                          height="13"
+                          aria-hidden="true"
+                        >
+                          <path d="M2 2l12 12M6.6 6.7a2 2 0 0 0 2.7 2.7M4.1 4.3C2.7 5.3 1.7 6.7 1.3 8c1.1 3 3.9 5 6.7 5 1.2 0 2.4-.4 3.4-1M6.4 3.2c.5-.1 1-.2 1.6-.2 2.8 0 5.6 2 6.7 5-.4 1.1-1.1 2.1-2 2.9" />
+                        </svg>
+                        <span className="layer-clear-btn-text">
+                          {isSlideLayerPaused ? "자막 복원" : "자막 숨김"}
+                        </span>
+                        <span className="layer-clear-kbd">F1</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`layer-clear-btn ${
+                          isBackgroundLayerLive ? "is-layer-live" : ""
+                        }`}
+                        onClick={() => {
+                          if (isBackgroundLayerLive) {
+                            handleClearBackgroundOnly();
+                          } else {
+                            const fallbackBg =
+                              activeDeck.backgroundMediaId ||
+                              mediaBin[0]?.id ||
+                              null;
+                            if (fallbackBg) {
+                              triggerBackgroundByMediaId(fallbackBg, {
+                                force: true,
+                                playbackRole: "background",
+                                endBehavior: "loop",
+                                muted: true,
+                              });
+                              showProjectToast(
+                                "[배경 복원] 현재 순서 배경 미디어를 다시 송출합니다."
+                              );
+                            }
+                          }
+                        }}
+                        title={
+                          isBackgroundLayerLive
+                            ? "현재 자막과 공지는 유지하고 배경 영상·이미지만 즉시 해제합니다"
+                            : "해제된 배경 미디어를 현재 순서 배경으로 다시 복원합니다"
+                        }
+                      >
+                        <svg
+                          className="ws-svg-icon layer-clear-svg"
+                          viewBox="0 0 16 16"
+                          width="13"
+                          height="13"
+                          aria-hidden="true"
+                        >
+                          <rect x="2" y="3" width="12" height="10" rx="1.8" />
+                          <path d="M3.2 12.2L12.8 3.8M5.5 6.3h.01" />
+                        </svg>
+                        <span className="layer-clear-btn-text">
+                          {isBackgroundLayerLive ? "배경 해제" : "배경 복원"}
+                        </span>
+                        <span className="layer-clear-kbd">BG</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`layer-clear-btn ${
+                          isOverlayLayerLive ? "is-layer-warn" : ""
+                        }`}
+                        onClick={() => {
+                          if (isOverlayLayerLive) {
+                            handleClearStageOverlays();
+                            showProjectToast(
+                              "[F2] 카운트다운·긴급공지 오버레이 해제"
+                            );
+                          } else {
+                            setRightOperatorDockTab("timer");
+                          }
+                        }}
+                        title={
+                          isOverlayLayerLive
+                            ? "현재 송출 중인 카운트다운 타이머와 긴급 공지 배너만 즉시 해제합니다 (단축키: F2)"
+                            : "활성화된 오버레이가 없습니다 — 클릭 시 하단 타이머 독으로 이동합니다"
+                        }
+                      >
+                        <svg
+                          className="ws-svg-icon layer-clear-svg"
+                          viewBox="0 0 16 16"
+                          width="13"
+                          height="13"
+                          aria-hidden="true"
+                        >
+                          <rect x="2" y="2.8" width="12" height="10.4" rx="1.8" />
+                          <path d="M4.2 10.2h7.6M4.2 7.8h4.4" />
+                        </svg>
+                        <span className="layer-clear-btn-text">
+                          오버레이
+                        </span>
+                        <span className="layer-clear-kbd">F2</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`layer-clear-btn is-blackout-danger ${
+                          isAnyLayerLive ? "is-armed" : ""
+                        }`}
+                        onClick={() => {
+                          handleClearAll();
+                          showProjectToast("[F4] 전체 암전 (블랙아웃)");
+                        }}
+                        title="자막 · 배경 영상 · 교회 로고 · 타이머 · 공지 모든 레이어를 즉시 끄고 완전 암전(블랙 화면)으로 전환합니다 (단축키: F4)"
+                      >
+                        <svg
+                          className="ws-svg-icon layer-clear-svg"
+                          viewBox="0 0 16 16"
+                          width="13"
+                          height="13"
+                          aria-hidden="true"
+                        >
+                          <path d="M12.8 9.9A5.4 5.4 0 0 1 6.1 3.2a5.4 5.4 0 1 0 6.7 6.7Z" />
+                        </svg>
+                        <span className="layer-clear-btn-text">전체 암전</span>
+                        <span className="layer-clear-kbd">F4</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Block 3: 고정 오퍼레이터 컨트롤 독 (ProPresenter GoferRow 4-Tab Fixed Dock — Zero Slide Shift) */}
+              <div
+                className="inspector-block broadcast-inspector-card is-flat-section operator-gofer-dock"
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  flex: 1,
+                }}
+              >
+                <div
+                  className="operator-dock-tabs"
+                  role="tablist"
+                  aria-label="오퍼레이터 보조 컨트롤 독"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rightOperatorDockTab === "timer"}
+                    className={`operator-dock-tab-btn ${
+                      rightOperatorDockTab === "timer" ? "is-active" : ""
+                    }`}
+                    onClick={() => setRightOperatorDockTab("timer")}
                   >
-                    <span className="blackout-amber-dot" />
-                    <span>블랙아웃</span>
+                    {stageOverlay.isCountdownActive && (
+                      <span className="dock-tab-live-dot is-red" />
+                    )}
+                    <span>타이머</span>
                   </button>
 
                   <button
                     type="button"
-                    className="broadcast-master-btn"
-                    onClick={handleClearAll}
-                    title="자막 · 배경 영상 · 카운트다운 · 공지 배너 전체 레이어를 초기화합니다 (단축키: F4)"
+                    role="tab"
+                    aria-selected={rightOperatorDockTab === "notice"}
+                    className={`operator-dock-tab-btn ${
+                      rightOperatorDockTab === "notice" ? "is-active" : ""
+                    }`}
+                    onClick={() => setRightOperatorDockTab("notice")}
                   >
-                    <BroadcastPowerResetSvg size={13} />
-                    <span>전체 초기화</span>
+                    {(stageOverlay.isNoticeActive ||
+                      stageOverlay.isLogoScreenActive) && (
+                      <span className="dock-tab-live-dot is-amber" />
+                    )}
+                    <span>공지·설정</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rightOperatorDockTab === "quick"}
+                    className={`operator-dock-tab-btn ${
+                      rightOperatorDockTab === "quick" ? "is-active" : ""
+                    }`}
+                    onClick={() => setRightOperatorDockTab("quick")}
+                  >
+                    <span>빠른 자막</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rightOperatorDockTab === "monitors"}
+                    className={`operator-dock-tab-btn ${
+                      rightOperatorDockTab === "monitors" ? "is-active" : ""
+                    }`}
+                    onClick={() => {
+                      setRightOperatorDockTab("monitors");
+                      setIsMonitorDrawerOpen(true);
+                    }}
+                  >
+                    {outputChannels.some((c) => c.is_visible) && (
+                      <span className="dock-tab-live-dot is-green" />
+                    )}
+                    <span>모니터({Math.max(1, monitors.length)})</span>
                   </button>
                 </div>
 
-                {/* Sleek Collapsible Multi-Monitor & Windowed Output Drawer */}
-                <button
-                  type="button"
-                  className={`broadcast-monitor-drawer-toggle ${
-                    isMonitorDrawerOpen ? "is-open" : ""
-                  }`}
-                  onClick={() => setIsMonitorDrawerOpen((v) => !v)}
-                  title="모니터별 창모드 · 전체화면 · 4채널 확장 송출 제어 열기/접기"
-                >
-                  <span
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      minWidth: 0,
-                    }}
-                  >
-                    <span
-                      className={`conn-status-dot ${
-                        outputChannels.some((c) => c.is_visible)
-                          ? ""
-                          : "is-offline"
-                      }`}
-                    />
-                    <span>
-                      모니터 · 창모드 제어 ({Math.max(1, monitors.length)}대)
-                    </span>
-                  </span>
-                  <span
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "5px",
-                      color: anyFullscreenOutput
-                        ? "#7DD3FC"
-                        : outputChannels.some((c) => c.is_visible)
-                          ? "var(--text-sub)"
-                          : "var(--text-muted)",
-                      fontSize: "12.5px",
-                      fontWeight: 700,
-                      flexShrink: 0,
-                    }}
-                  >
-                    <span>
-                      {anyFullscreenOutput
-                        ? "전체화면 송출 중"
-                        : outputChannels.some((c) => c.is_visible)
-                          ? "창모드 활성"
-                          : "대기"}
-                    </span>
-                    <BroadcastChevronSvg open={isMonitorDrawerOpen} size={10} />
-                  </span>
-                </button>
+                {/* TAB 1: 카운트다운 타이머 (목표 정각 시각 카운트다운 + 분 단위 타이머) */}
+                {rightOperatorDockTab === "timer" && (
+                  <div className="operator-dock-pane">
+                    {stageOverlay.isCountdownActive && (
+                      <div className="dock-active-status-banner">
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "7px",
+                            minWidth: 0,
+                          }}
+                        >
+                          <span className="on-air-red-dot is-active" />
+                          <span
+                            style={{
+                              fontSize: "12.5px",
+                              fontWeight: 700,
+                              color: "var(--text-main)",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {stageOverlay.countdownLabel || "예배 카운트다운"}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "6px",
+                            flexShrink: 0,
+                          }}
+                        >
+                          <span className="dock-countdown-readout">
+                            {formatCountdownMmSs(
+                              (stageOverlay.countdownTargetEpochMs ??
+                                overlayNowEpochMs) - overlayNowEpochMs
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            className="mini-slot-btn"
+                            style={{ height: "26px", padding: "0 8px" }}
+                            onClick={handleStopCountdownTimer}
+                          >
+                            정지
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
-                {isMonitorDrawerOpen && (
-                  <>
-                    <div className="broadcast-monitors-subbar">
+                    <div className="segmented-group dock-timer-mode-seg">
+                      <button
+                        type="button"
+                        className={`seg-btn ${
+                          countdownModeTab === "clock" ? "is-selected" : ""
+                        }`}
+                        onClick={() => setCountdownModeTab("clock")}
+                      >
+                        정각 시각 (11:00)
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-btn ${
+                          countdownModeTab === "duration" ? "is-selected" : ""
+                        }`}
+                        onClick={() => setCountdownModeTab("duration")}
+                      >
+                        분 단위 (5분)
+                      </button>
+                    </div>
+
+                    <input
+                      type="text"
+                      className="studio-input"
+                      style={{ height: "32px", padding: "0 9px", fontSize: "13px" }}
+                      value={countdownLabelInput}
+                      onChange={(e) => setCountdownLabelInput(e.target.value)}
+                      placeholder="타이머 제목 (예: 주일 2부 예배 시작 전)"
+                    />
+
+                    {countdownModeTab === "clock" ? (
+                      <>
+                        <div
+                          className="dock-segmented-presets"
+                          role="group"
+                          aria-label="예배 정각 프리셋"
+                        >
+                          {["09:00", "10:30", "11:00", "14:00", "19:30"].map(
+                            (presetClock) => (
+                              <button
+                                key={presetClock}
+                                type="button"
+                                className={`dock-seg-preset-btn ${
+                                  countdownTargetClockInput === presetClock
+                                    ? "is-selected"
+                                    : ""
+                                }`}
+                                onClick={() =>
+                                  setCountdownTargetClockInput(presetClock)
+                                }
+                              >
+                                {presetClock}
+                              </button>
+                            )
+                          )}
+                        </div>
+                        <div className="dock-action-input-row">
+                          <input
+                            type="time"
+                            className="studio-input"
+                            style={{
+                              height: "32px",
+                              padding: "0 9px",
+                              fontSize: "13px",
+                              fontWeight: 700,
+                              width: "112px",
+                              flexShrink: 0,
+                            }}
+                            value={countdownTargetClockInput}
+                            onChange={(e) =>
+                              setCountdownTargetClockInput(e.target.value)
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="broadcast-quick-cta-btn is-primary"
+                            style={{ flex: 1, height: "32px" }}
+                            onClick={() =>
+                              handleStartTargetClockCountdown(
+                                countdownTargetClockInput
+                              )
+                            }
+                          >
+                            <span>정각까지 타이머 송출</span>
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div
+                          className="dock-segmented-presets"
+                          role="group"
+                          aria-label="분 단위 타이머 프리셋"
+                        >
+                          {[1, 3, 5, 10, 15].map((mins) => (
+                            <button
+                              key={mins}
+                              type="button"
+                              className={`dock-seg-preset-btn ${
+                                countdownMinutesInput === mins
+                                  ? "is-selected"
+                                  : ""
+                              }`}
+                              onClick={() => {
+                                setCountdownMinutesInput(mins);
+                                handleStartCountdownTimer(mins);
+                              }}
+                            >
+                              {mins}분
+                            </button>
+                          ))}
+                        </div>
+                        <div className="dock-action-input-row">
+                          <input
+                            type="number"
+                            min={1}
+                            max={180}
+                            className="studio-input"
+                            style={{
+                              width: "70px",
+                              height: "32px",
+                              padding: "0 8px",
+                              fontSize: "13px",
+                              fontWeight: 700,
+                              textAlign: "center",
+                              flexShrink: 0,
+                            }}
+                            value={countdownMinutesInput}
+                            onChange={(e) =>
+                              setCountdownMinutesInput(
+                                Math.max(
+                                  1,
+                                  Math.min(180, Number(e.target.value) || 1)
+                                )
+                              )
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="broadcast-quick-cta-btn is-primary"
+                            style={{ flex: 1, height: "32px" }}
+                            onClick={() =>
+                              handleStartCountdownTimer(countdownMinutesInput)
+                            }
+                          >
+                            <span>{countdownMinutesInput}분 타이머 송출</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 2: 긴급 공지 배너 (자동 소멸 타이머 지원) & 교회 로고(F3) 문구 */}
+                {rightOperatorDockTab === "notice" && (
+                  <div className="operator-dock-pane">
+                    <div className="dock-preset-chips-row">
+                      <button
+                        type="button"
+                        className="mini-slot-btn"
+                        style={{ flex: 1, height: "28px" }}
+                        onClick={() =>
+                          setNoticeTextInput(
+                            "차량 이동 안내: 이중 주차된 차량 차주분께서는 지금 이동 주차를 부탁드립니다."
+                          )
+                        }
+                      >
+                        차량 안내
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-slot-btn"
+                        style={{ flex: 1, height: "28px" }}
+                        onClick={() =>
+                          setNoticeTextInput(
+                            "예배 안내: 잠시 후 예배가 시작됩니다. 휴대폰은 진동이나 무음으로 전환해 주세요."
+                          )
+                        }
+                      >
+                        예배 안내
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-slot-btn"
+                        style={{ flex: 1, height: "28px" }}
+                        onClick={() =>
+                          setNoticeTextInput(
+                            "자모실 안내: 영유아 동반 성도님께서는 후면 자모실을 이용해 주시기 바랍니다."
+                          )
+                        }
+                      >
+                        자모실
+                      </button>
+                    </div>
+
+                    <textarea
+                      className="studio-textarea"
+                      style={{
+                        height: "62px",
+                        minHeight: "56px",
+                        maxHeight: "110px",
+                        fontSize: "13px",
+                        lineHeight: 1.45,
+                      }}
+                      value={noticeTextInput}
+                      onChange={(e) => setNoticeTextInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          handleToggleNoticeBanner(true);
+                        }
+                      }}
+                      placeholder="긴급 안내 문구 입력 (예: 12가 3456 차량 이동 주차 부탁드립니다)"
+                    />
+
+                    <div className="dock-action-input-row">
+                      <select
+                        className="compact-select"
+                        style={{ height: "34px", width: "118px", flexShrink: 0 }}
+                        value={noticeAutoClearSec}
+                        onChange={(e) =>
+                          setNoticeAutoClearSec(Number(e.target.value))
+                        }
+                        title="공지 자동 해제 시간 설정"
+                      >
+                        <option value={0}>수동 해제</option>
+                        <option value={15}>15초 후 해제</option>
+                        <option value={30}>30초 후 해제</option>
+                        <option value={60}>60초 후 해제</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        className={`broadcast-quick-cta-btn ${
+                          stageOverlay.isNoticeActive ? "" : "is-primary"
+                        }`}
+                        style={{ flex: 1, height: "34px" }}
+                        onClick={() => handleToggleNoticeBanner()}
+                      >
+                        <span>
+                          {stageOverlay.isNoticeActive
+                            ? "긴급 공지 끄기"
+                            : "긴급 공지 송출"}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="dock-sub-divider" />
+
+                    <button
+                      type="button"
+                      className={`broadcast-monitor-drawer-toggle ${
+                        isLogoMetaEditorOpen ? "is-open" : ""
+                      }`}
+                      style={{ marginTop: 0 }}
+                      onClick={() => setIsLogoMetaEditorOpen((v) => !v)}
+                    >
+                      <span>교회 로고 대기화면(F3) 문구 설정</span>
+                      <BroadcastChevronSvg
+                        open={isLogoMetaEditorOpen}
+                        size={10}
+                      />
+                    </button>
+
+                    {isLogoMetaEditorOpen && (
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "6px",
+                          paddingTop: "4px",
+                        }}
+                      >
+                        <input
+                          type="text"
+                          className="studio-input"
+                          style={{ height: "30px", padding: "0 9px" }}
+                          value={logoTitleInput}
+                          onChange={(e) => setLogoTitleInput(e.target.value)}
+                          placeholder="교회 이름 (예: RADIANT CHURCH)"
+                        />
+                        <input
+                          type="text"
+                          className="studio-input"
+                          style={{ height: "30px", padding: "0 9px" }}
+                          value={logoSubtitleInput}
+                          onChange={(e) => setLogoSubtitleInput(e.target.value)}
+                          placeholder="하단 환영 문구"
+                        />
+                        <div className="dock-action-input-row">
+                          <button
+                            type="button"
+                            className="mini-slot-btn"
+                            style={{ flex: 1, height: "30px" }}
+                            onClick={handleSaveLogoScreenText}
+                          >
+                            문구 저장
+                          </button>
+                          <button
+                            type="button"
+                            className={`mini-slot-btn ${
+                              stageOverlay.isLogoScreenActive ? "primary" : ""
+                            }`}
+                            style={{ flex: 1, height: "30px" }}
+                            onClick={() => handleToggleLogoScreen()}
+                          >
+                            {stageOverlay.isLogoScreenActive
+                              ? "로고 해제 (F3)"
+                              : "로고 송출 (F3)"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 3: 빠른 자막 & 성경 구절 추가 */}
+                {rightOperatorDockTab === "quick" && (
+                  <div className="operator-dock-pane">
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "6px",
+                      }}
+                    >
+                      <span className="mono-tag">즉석 성경 · 자막 등록</span>
+                      <div className="quick-lyric-header-actions">
+                        <button
+                          type="button"
+                          className={`mini-slot-btn quick-lyric-header-btn ${
+                            isQuickOrderOptionsOpen ||
+                            newDeckTitleInput.trim().length > 0
+                              ? "primary"
+                              : ""
+                          }`}
+                          onClick={() => setIsQuickOrderOptionsOpen((v) => !v)}
+                        >
+                          <span>새 순서 옵션</span>
+                          <BroadcastChevronSvg
+                            open={isQuickOrderOptionsOpen}
+                            size={10}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          className="mini-slot-btn quick-lyric-header-btn"
+                          onClick={() =>
+                            setQuickBulkLinesPerSlide((v) => (v === 2 ? 0 : 2))
+                          }
+                        >
+                          {quickBulkLinesPerSlide === 2
+                            ? "2줄 분할"
+                            : "빈줄 분할"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="bible-quick-inspector-row">
+                      <input
+                        type="text"
+                        className="studio-input"
+                        style={{
+                          height: "34px",
+                          padding: "0 9px",
+                          fontSize: "13px",
+                        }}
+                        value={bibleQuickRefInput}
+                        onChange={(e) => setBibleQuickRefInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleQuickBibleRefAdd(
+                              bibleQuickRefInput,
+                              true,
+                              false
+                            );
+                          }
+                        }}
+                        placeholder="성경 구절 검색 (예: 요 3:16)"
+                      />
+                      <button
+                        type="button"
+                        className="mini-slot-btn"
+                        style={{ height: "34px", padding: "0 9px" }}
+                        onClick={() =>
+                          void handleQuickBibleRefAdd(
+                            bibleQuickRefInput,
+                            true,
+                            false
+                          )
+                        }
+                      >
+                        구절 추가
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-slot-btn"
+                        style={{ height: "34px", padding: "0 8px" }}
+                        onClick={openBibleStudioModal}
+                        title="성경 66권 전체 스튜디오 열기"
+                      >
+                        성경창
+                      </button>
+                    </div>
+
+                    {(isQuickOrderOptionsOpen ||
+                      newDeckTitleInput.trim().length > 0) && (
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "78px minmax(0, 1fr) 72px",
+                          gap: "5px",
+                          alignItems: "center",
+                        }}
+                      >
+                        <select
+                          className="compact-select"
+                          style={{ height: "32px", width: "100%" }}
+                          value={bulkTargetCategory}
+                          onChange={(e) =>
+                            setBulkTargetCategory(e.target.value)
+                          }
+                        >
+                          <option value="찬양">찬양</option>
+                          <option value="기도">기도</option>
+                          <option value="말씀">말씀</option>
+                          <option value="광고">광고</option>
+                        </select>
+                        <input
+                          type="text"
+                          className="studio-input"
+                          style={{ height: "32px", padding: "0 9px" }}
+                          value={newDeckTitleInput}
+                          onChange={(e) =>
+                            setNewDeckTitleInput(e.target.value)
+                          }
+                          placeholder="새 순서 제목 (비우면 현재 순서)"
+                        />
+                        <input
+                          type="text"
+                          className="studio-input"
+                          style={{ height: "32px", padding: "0 8px" }}
+                          value={newSectionTag}
+                          onChange={(e) => setNewSectionTag(e.target.value)}
+                          placeholder="태그"
+                        />
+                      </div>
+                    )}
+
+                    <textarea
+                      className="studio-textarea"
+                      style={{
+                        height: "92px",
+                        minHeight: "76px",
+                        maxHeight: "148px",
+                        resize: "vertical",
+                        fontSize: "13px",
+                        lineHeight: 1.5,
+                      }}
+                      value={newLyricBulk}
+                      onChange={(e) => setNewLyricBulk(e.target.value)}
+                      placeholder="자막 직접 입력 (찬양 가사 · 기도문 · 광고 내용을 입력하거나 붙여넣으세요)"
+                    />
+
+                    <div className="broadcast-quick-cta-grid">
+                      <button
+                        type="button"
+                        className="broadcast-quick-cta-btn is-primary"
+                        onClick={handleQuickImmediateBroadcast}
+                        title="입력한 자막 또는 성경 구절을 추가함과 동시에 첫 슬라이드를 즉시 라이브 송출합니다"
+                      >
+                        <BroadcastSendBoltSvg size={13} />
+                        <span>즉시 송출</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="broadcast-quick-cta-btn"
+                        onClick={handleQuickAppendToOrder}
+                        title="현재 송출 화면을 변경하지 않고 입력한 자막/구절을 예배 순서에 안전하게 추가합니다"
+                      >
+                        <BroadcastPlusSvg size={13} />
+                        <span>순서에 추가</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 4: 멀티 모니터 · 창모드 · 4채널 확장 제어 */}
+                {rightOperatorDockTab === "monitors" && (
+                  <div className="operator-dock-pane">
+                    <div
+                      className="broadcast-monitors-subbar"
+                      style={{ marginTop: 0, paddingTop: 0, borderTop: "none" }}
+                    >
                       <span
                         className="mono-tag"
                         style={{ fontSize: "13px", fontWeight: 700 }}
@@ -27422,474 +29569,305 @@ function MainOperatorConsole({
                     </div>
 
                     <div className="unified-broadcast-panel">
-                  <div className="connected-monitors-list">
-                    {(monitors.length > 0
-                      ? monitors.slice(0, 4)
-                      : [
-                          {
-                            index: 0,
-                            name: "기본 디스플레이",
-                            width: 1920,
-                            height: 1080,
-                            x: 0,
-                            y: 0,
-                            is_primary: true,
-                          },
-                        ]
-                    ).map((mon, mIdx) => {
-                      const isPrimaryMon = isPrimaryMonitorInfo(mon, monitors);
-                      const targetMonIdx =
-                        typeof mon.index === "number" ? mon.index : mIdx;
-                      const activeChOnMon = outputChannels.find(
-                        (c) => c.is_visible && c.monitor_index === targetMonIdx
-                      );
-                      const idleAssignedCh = outputChannels.find(
-                        (c) => !c.is_visible && c.monitor_index === targetMonIdx
-                      );
-                      const firstIdleCh = outputChannels.find(
-                        (c) => !c.is_visible
-                      );
-                      const chState: OutputChannelInfo =
-                        activeChOnMon ||
-                        idleAssignedCh ||
-                        firstIdleCh || {
-                          channel_index: mIdx,
-                          label: mIdx === 0 ? "output" : `output-${mIdx + 1}`,
-                          is_visible: false,
-                          is_fullscreen: false,
-                          monitor_index: targetMonIdx,
-                        };
-                      return (
-                        <div
-                          key={mon.index}
-                          className={`connected-monitor-row ${
-                            chState.is_visible ? "is-live" : ""
-                          }`}
-                        >
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "6px",
-                              minWidth: 0,
-                              flex: 1,
-                            }}
-                          >
-                            <span
-                              className={`on-air-red-dot ${
-                                chState.is_visible ? "is-active" : ""
-                              }`}
-                            />
-                            <div
-                              style={{
-                                display: "flex",
-                                flexDirection: "column",
-                                minWidth: 0,
-                              }}
-                            >
-                              <span
-                                style={{
-                                  fontSize: "13px",
-                                  fontWeight: 700,
-                                  color: "var(--text-main)",
-                                  whiteSpace: "nowrap",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                }}
-                              >
-                                모니터 #{mIdx + 1}{" "}
-                                {isPrimaryMon
-                                  ? "(주 모니터 · 제어 화면)"
-                                  : "(외부 송출 모니터)"}
-                              </span>
-                              <span
-                                className="mono-tag"
-                                style={{
-                                  fontSize: "12px",
-                                  color: chState.is_fullscreen
-                                    ? "#FCA5A5"
-                                    : chState.is_visible
-                                      ? "var(--linear-green)"
-                                      : "var(--text-sub)",
-                                }}
-                              >
-                                {mon.width}x{mon.height} ·{" "}
-                                {chState.is_fullscreen
-                                  ? "전체화면 송출 중"
-                                  : chState.is_visible
-                                    ? "창모드 송출 중"
-                                    : "대기 중"}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "3px",
-                              flexShrink: 0,
-                            }}
-                          >
-                            <button
-                              type="button"
-                              className="mini-slot-btn"
-                              onClick={() =>
-                                void handleMultiChannelControl(
-                                  "windowed",
-                                  chState.channel_index,
-                                  targetMonIdx
-                                )
-                              }
-                            >
-                              창모드
-                            </button>
-                            <button
-                              type="button"
-                              className={`mini-slot-btn ${
-                                chState.is_fullscreen ? "primary" : ""
-                              }`}
-                              onClick={() =>
-                                void handleMultiChannelControl(
-                                  "fullscreen",
-                                  chState.channel_index,
-                                  targetMonIdx
-                                )
-                              }
-                            >
-                              전체화면
-                            </button>
-                            {chState.is_visible && (
-                              <button
-                                type="button"
-                                className="mini-slot-btn"
-                                onClick={() =>
-                                  void handleMultiChannelControl(
-                                    "hide",
-                                    chState.channel_index,
-                                    targetMonIdx
-                                  )
-                                }
-                                title="이 모니터 송출 끄기"
-                                aria-label="이 모니터 송출 끄기"
-                              >
-                                <WinCloseSvg size={10} />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {showAllMonitorSlots && (
-                    <div className="monitor-matrix-grid">
-                      {[0, 1, 2, 3].map((chIdx) => {
-                        const chState = outputChannels[chIdx] || {
-                          channel_index: chIdx,
-                          label: `output-${chIdx + 1}`,
-                          is_visible: false,
-                          is_fullscreen: false,
-                          monitor_index: chIdx,
-                        };
-                        const assignedMonIdx = slotMonitors[chIdx] ?? chIdx;
-
-                        return (
-                          <div
-                            key={chIdx}
-                            className={`monitor-slot-card ${
-                              chState.is_visible ? "is-live" : ""
-                            }`}
-                          >
-                            <div className="monitor-slot-top">
-                              <span className="monitor-slot-title">
-                                채널 #{chIdx + 1}
-                              </span>
-                              <span
-                                className="mono-tag"
-                                style={{
-                                  fontSize: "12px",
-                                  color: chState.is_fullscreen
-                                    ? "#FCA5A5"
-                                    : chState.is_visible
-                                      ? "var(--linear-green)"
-                                      : "var(--text-sub)",
-                                  fontWeight: 600,
-                                }}
-                              >
-                                {chState.is_fullscreen
-                                  ? "전체화면"
-                                  : chState.is_visible
-                                    ? "창모드"
-                                    : "대기"}
-                              </span>
-                            </div>
-
-                            <select
-                              className="compact-select"
-                              style={{
-                                width: "100%",
-                                height: "30px",
-                                fontSize: "12.5px",
-                                padding: "0 8px",
-                              }}
-                              value={assignedMonIdx}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                hasUserCustomizedSlotMonitorsRef.current = true;
-                                setSlotMonitors((prev) => {
-                                  const next = [...prev];
-                                  next[chIdx] = val;
-                                  return next;
-                                });
-                              }}
-                            >
-                              {[0, 1, 2, 3].map((mIdx) => {
-                                const m = monitors[mIdx];
-                                const isPrimaryM = m
-                                  ? isPrimaryMonitorInfo(m, monitors)
-                                  : false;
-                                return (
-                                  <option key={mIdx} value={mIdx}>
-                                    {m
-                                      ? `[연결됨] 모니터 #${mIdx + 1} ${
-                                          isPrimaryM ? "· 주 모니터" : "· 송출"
-                                        } (${m.width}x${m.height})`
-                                      : `[미연결] 모니터 #${mIdx + 1}`}
-                                  </option>
-                                );
-                              })}
-                            </select>
-
-                            <div className="monitor-slot-btns">
-                              <button
-                                type="button"
-                                className="mini-slot-btn"
-                                onClick={() =>
-                                  void handleMultiChannelControl(
-                                    "windowed",
-                                    chIdx,
-                                    assignedMonIdx
-                                  )
-                                }
-                              >
-                                창모드
-                              </button>
-                              <button
-                                type="button"
-                                className={`mini-slot-btn ${
-                                  chState.is_fullscreen ? "primary" : ""
-                                }`}
-                                onClick={() =>
-                                  void handleMultiChannelControl(
-                                    "fullscreen",
-                                    chIdx,
-                                    assignedMonIdx
-                                  )
-                                }
-                              >
-                                전체화면
-                              </button>
-                              <button
-                                type="button"
-                                className="mini-slot-btn"
-                                onClick={() =>
-                                  void handleMultiChannelControl(
-                                    "hide",
-                                    chIdx,
-                                    assignedMonIdx
-                                  )
-                                }
-                                title="해당 송출창 숨기기"
-                              >
-                                <WinCloseSvg size={10} />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-                  </>
-                )}
-              </div>
-
-              {/* Block 3: 빠른 자막 & 말씀 추가 */}
-              <div
-                className="inspector-block broadcast-inspector-card"
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                }}
-              >
-                <div className="broadcast-card-header">
-                  <span className="broadcast-card-title">
-                    빠른 자막 &amp; 말씀 추가
-                  </span>
-                  <div className="quick-lyric-header-actions">
-                    <button
-                      type="button"
-                      className={`mini-slot-btn quick-lyric-header-btn ${
-                        isQuickOrderOptionsOpen ||
-                        newDeckTitleInput.trim().length > 0
-                          ? "primary"
-                          : ""
-                      }`}
-                      onClick={() => setIsQuickOrderOptionsOpen((v) => !v)}
-                      title="새 예배 순서로 생성할 때 분류·제목·태그 옵션 열기/접기"
-                    >
-                      <span>새 순서 옵션</span>
-                      <BroadcastChevronSvg
-                        open={isQuickOrderOptionsOpen}
-                        size={10}
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-slot-btn quick-lyric-header-btn"
-                      onClick={() =>
-                        setQuickBulkLinesPerSlide((v) => (v === 2 ? 0 : 2))
-                      }
-                      title="2줄씩 자동 분할 또는 빈 줄(Enter 2번) 분할 전환"
-                    >
-                      {quickBulkLinesPerSlide === 2 ? "2줄 분할" : "빈줄 분할"}
-                    </button>
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "8px",
-                    minHeight: 0,
-                  }}
-                >
-                  <div className="bible-quick-inspector-row">
-                    <input
-                      type="text"
-                      className="studio-input"
-                      style={{
-                        height: "34px",
-                        padding: "0 9px",
-                        fontSize: "13px",
-                      }}
-                      value={bibleQuickRefInput}
-                      onChange={(e) => setBibleQuickRefInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void handleQuickBibleRefAdd(
-                            bibleQuickRefInput,
-                            true,
-                            false
+                      <div className="connected-monitors-list">
+                        {(monitors.length > 0
+                          ? monitors.slice(0, 4)
+                          : [
+                              {
+                                index: 0,
+                                name: "기본 디스플레이",
+                                width: 1920,
+                                height: 1080,
+                                x: 0,
+                                y: 0,
+                                is_primary: true,
+                              },
+                            ]
+                        ).map((mon, mIdx) => {
+                          const isPrimaryMon = isPrimaryMonitorInfo(
+                            mon,
+                            monitors
                           );
-                        }
-                      }}
-                      placeholder="성경 구절 검색 (예: 요 3:16)"
-                    />
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      style={{ height: "34px", padding: "0 9px" }}
-                      onClick={() =>
-                        void handleQuickBibleRefAdd(
-                          bibleQuickRefInput,
-                          true,
-                          false
-                        )
-                      }
-                    >
-                      구절 추가
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-slot-btn"
-                      style={{ height: "34px", padding: "0 8px" }}
-                      onClick={openBibleStudioModal}
-                      title="성경 66권 전체 스튜디오 열기"
-                    >
-                      성경창
-                    </button>
-                  </div>
+                          const targetMonIdx =
+                            typeof mon.index === "number" ? mon.index : mIdx;
+                          const activeChOnMon = outputChannels.find(
+                            (c) =>
+                              c.is_visible && c.monitor_index === targetMonIdx
+                          );
+                          const idleAssignedCh = outputChannels.find(
+                            (c) =>
+                              !c.is_visible && c.monitor_index === targetMonIdx
+                          );
+                          const firstIdleCh = outputChannels.find(
+                            (c) => !c.is_visible
+                          );
+                          const chState: OutputChannelInfo =
+                            activeChOnMon ||
+                            idleAssignedCh ||
+                            firstIdleCh || {
+                              channel_index: mIdx,
+                              label:
+                                mIdx === 0 ? "output" : `output-${mIdx + 1}`,
+                              is_visible: false,
+                              is_fullscreen: false,
+                              monitor_index: targetMonIdx,
+                            };
+                          return (
+                            <div
+                              key={mon.index}
+                              className={`connected-monitor-row ${
+                                chState.is_visible ? "is-live" : ""
+                              }`}
+                            >
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: "6px",
+                                  minWidth: 0,
+                                  flex: 1,
+                                }}
+                              >
+                                <span
+                                  className={`on-air-red-dot ${
+                                    chState.is_visible ? "is-active" : ""
+                                  }`}
+                                />
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    minWidth: 0,
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      fontSize: "13px",
+                                      fontWeight: 700,
+                                      color: "var(--text-main)",
+                                      whiteSpace: "nowrap",
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                    }}
+                                  >
+                                    모니터 #{mIdx + 1}{" "}
+                                    {isPrimaryMon
+                                      ? "(주 모니터 · 제어 화면)"
+                                      : "(외부 송출 모니터)"}
+                                  </span>
+                                  <span
+                                    className="mono-tag"
+                                    style={{
+                                      fontSize: "12px",
+                                      color: chState.is_fullscreen
+                                        ? "#FCA5A5"
+                                        : chState.is_visible
+                                          ? "var(--linear-green)"
+                                          : "var(--text-sub)",
+                                    }}
+                                  >
+                                    {mon.width}x{mon.height} ·{" "}
+                                    {chState.is_fullscreen
+                                      ? "전체화면 송출 중"
+                                      : chState.is_visible
+                                        ? "창모드 송출 중"
+                                        : "대기 중"}
+                                  </span>
+                                </div>
+                              </div>
 
-                  {(isQuickOrderOptionsOpen ||
-                    newDeckTitleInput.trim().length > 0) && (
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "78px minmax(0, 1fr) 72px",
-                        gap: "5px",
-                        alignItems: "center",
-                      }}
-                    >
-                      <select
-                        className="compact-select"
-                        style={{ height: "32px", width: "100%" }}
-                        value={bulkTargetCategory}
-                        onChange={(e) => setBulkTargetCategory(e.target.value)}
-                      >
-                        <option value="찬양">찬양</option>
-                        <option value="기도">기도</option>
-                        <option value="말씀">말씀</option>
-                        <option value="광고">광고</option>
-                      </select>
-                      <input
-                        type="text"
-                        className="studio-input"
-                        style={{ height: "32px", padding: "0 9px" }}
-                        value={newDeckTitleInput}
-                        onChange={(e) => setNewDeckTitleInput(e.target.value)}
-                        placeholder="새 순서 제목 (비우면 현재 순서)"
-                      />
-                      <input
-                        type="text"
-                        className="studio-input"
-                        style={{ height: "32px", padding: "0 8px" }}
-                        value={newSectionTag}
-                        onChange={(e) => setNewSectionTag(e.target.value)}
-                        placeholder="태그"
-                      />
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: "3px",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  className="mini-slot-btn"
+                                  onClick={() =>
+                                    void handleMultiChannelControl(
+                                      "windowed",
+                                      chState.channel_index,
+                                      targetMonIdx
+                                    )
+                                  }
+                                >
+                                  창모드
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`mini-slot-btn ${
+                                    chState.is_fullscreen ? "primary" : ""
+                                  }`}
+                                  onClick={() =>
+                                    void handleMultiChannelControl(
+                                      "fullscreen",
+                                      chState.channel_index,
+                                      targetMonIdx
+                                    )
+                                  }
+                                >
+                                  전체화면
+                                </button>
+                                {chState.is_visible && (
+                                  <button
+                                    type="button"
+                                    className="mini-slot-btn"
+                                    onClick={() =>
+                                      void handleMultiChannelControl(
+                                        "hide",
+                                        chState.channel_index,
+                                        targetMonIdx
+                                      )
+                                    }
+                                    title="이 모니터 송출 끄기"
+                                    aria-label="이 모니터 송출 끄기"
+                                  >
+                                    <WinCloseSvg size={10} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {showAllMonitorSlots && (
+                        <div className="monitor-matrix-grid">
+                          {[0, 1, 2, 3].map((chIdx) => {
+                            const chState = outputChannels[chIdx] || {
+                              channel_index: chIdx,
+                              label: `output-${chIdx + 1}`,
+                              is_visible: false,
+                              is_fullscreen: false,
+                              monitor_index: chIdx,
+                            };
+                            const assignedMonIdx = slotMonitors[chIdx] ?? chIdx;
+
+                            return (
+                              <div
+                                key={chIdx}
+                                className={`monitor-slot-card ${
+                                  chState.is_visible ? "is-live" : ""
+                                }`}
+                              >
+                                <div className="monitor-slot-top">
+                                  <span className="monitor-slot-title">
+                                    채널 #{chIdx + 1}
+                                  </span>
+                                  <span
+                                    className="mono-tag"
+                                    style={{
+                                      fontSize: "12px",
+                                      color: chState.is_fullscreen
+                                        ? "#FCA5A5"
+                                        : chState.is_visible
+                                          ? "var(--linear-green)"
+                                          : "var(--text-sub)",
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    {chState.is_fullscreen
+                                      ? "전체화면"
+                                      : chState.is_visible
+                                        ? "창모드"
+                                        : "대기"}
+                                  </span>
+                                </div>
+
+                                <select
+                                  className="compact-select"
+                                  style={{
+                                    width: "100%",
+                                    height: "30px",
+                                    fontSize: "12.5px",
+                                    padding: "0 8px",
+                                  }}
+                                  value={assignedMonIdx}
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value);
+                                    hasUserCustomizedSlotMonitorsRef.current = true;
+                                    setSlotMonitors((prev) => {
+                                      const next = [...prev];
+                                      next[chIdx] = val;
+                                      return next;
+                                    });
+                                  }}
+                                >
+                                  {[0, 1, 2, 3].map((mIdx) => {
+                                    const m = monitors[mIdx];
+                                    const isPrimaryM = m
+                                      ? isPrimaryMonitorInfo(m, monitors)
+                                      : false;
+                                    return (
+                                      <option key={mIdx} value={mIdx}>
+                                        {m
+                                          ? `[연결됨] 모니터 #${mIdx + 1} ${
+                                              isPrimaryM
+                                                ? "· 주 모니터"
+                                                : "· 송출"
+                                            } (${m.width}x${m.height})`
+                                          : `[미연결] 모니터 #${mIdx + 1}`}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+
+                                <div className="monitor-slot-btns">
+                                  <button
+                                    type="button"
+                                    className="mini-slot-btn"
+                                    onClick={() =>
+                                      void handleMultiChannelControl(
+                                        "windowed",
+                                        chIdx,
+                                        assignedMonIdx
+                                      )
+                                    }
+                                  >
+                                    창모드
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`mini-slot-btn ${
+                                      chState.is_fullscreen ? "primary" : ""
+                                    }`}
+                                    onClick={() =>
+                                      void handleMultiChannelControl(
+                                        "fullscreen",
+                                        chIdx,
+                                        assignedMonIdx
+                                      )
+                                    }
+                                  >
+                                    전체화면
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="mini-slot-btn"
+                                    onClick={() =>
+                                      void handleMultiChannelControl(
+                                        "hide",
+                                        chIdx,
+                                        assignedMonIdx
+                                      )
+                                    }
+                                    title="해당 송출창 숨기기"
+                                  >
+                                    <WinCloseSvg size={10} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                  )}
-
-                  <textarea
-                    className="studio-textarea"
-                    style={{
-                      height: "104px",
-                      minHeight: "88px",
-                      maxHeight: "152px",
-                      resize: "vertical",
-                      fontSize: "13px",
-                      lineHeight: 1.5,
-                    }}
-                    value={newLyricBulk}
-                    onChange={(e) => setNewLyricBulk(e.target.value)}
-                    placeholder="자막 직접 입력 (찬양 가사 · 기도문 · 광고 내용을 입력하거나 붙여넣으세요)"
-                  />
-
-                  <div className="broadcast-quick-cta-grid">
-                    <button
-                      type="button"
-                      className="broadcast-quick-cta-btn is-primary"
-                      onClick={handleQuickImmediateBroadcast}
-                      title="입력한 자막 또는 성경 구절을 추가함과 동시에 첫 슬라이드를 즉시 라이브 송출합니다"
-                    >
-                      <BroadcastSendBoltSvg size={13} />
-                      <span>즉시 송출</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="broadcast-quick-cta-btn"
-                      onClick={handleQuickAppendToOrder}
-                      title="현재 송출 화면을 변경하지 않고 입력한 자막/구절을 예배 순서에 안전하게 추가합니다"
-                    >
-                      <BroadcastPlusSvg size={13} />
-                      <span>순서에 추가</span>
-                    </button>
                   </div>
-                </div>
+                )}
               </div>
             </aside>
           </div>
@@ -27916,30 +29894,66 @@ function MainOperatorConsole({
           return gpuRendererName;
         })();
         return (
-          <footer className="status-footer">
+          <footer className="status-footer is-native-24">
             <div
               className="status-footer-left"
               title={`출력 ${videoHealth.resolution} · GPU ${gpuRendererName} · 단축키 ${
                 isTypingFocus ? "입력 잠금" : "활성"
               }`}
             >
-              OUTPUT: {videoHealth.resolution} @ 60fps &nbsp;|&nbsp; GPU:{" "}
-              {compactGpuName} &nbsp;|&nbsp; LATENCY: {switchLatencyMs}ms
-              &nbsp;|&nbsp; DROP: {videoHealth.dropped_frames} &nbsp;|&nbsp;
-              모니터: {Math.max(1, monitors.length)}대
+              <span className="status-telemetry-item">
+                <svg
+                  className="ws-svg-icon status-telemetry-svg"
+                  viewBox="0 0 16 16"
+                  width="11"
+                  height="11"
+                  aria-hidden="true"
+                >
+                  <rect x="1.8" y="2.6" width="12.4" height="8.4" rx="1.4" />
+                  <path d="M5.4 13.4h5.2M8 11v2.4" />
+                </svg>
+                <span>OUTPUT: {videoHealth.resolution} @ 60fps</span>
+              </span>
+
+              <span className="status-telemetry-item">
+                <svg
+                  className="ws-svg-icon status-telemetry-svg"
+                  viewBox="0 0 16 16"
+                  width="11"
+                  height="11"
+                  aria-hidden="true"
+                >
+                  <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
+                  <path d="M6 1.5v2M10 1.5v2M6 12.5v2M10 12.5v2M1.5 6h2M1.5 10h2M12.5 6h2M12.5 10h2" />
+                </svg>
+                <span>GPU: {compactGpuName}</span>
+              </span>
+
+              <span className="status-telemetry-item">
+                <svg
+                  className="ws-svg-icon status-telemetry-svg"
+                  viewBox="0 0 16 16"
+                  width="11"
+                  height="11"
+                  aria-hidden="true"
+                >
+                  <path d="M1.8 8h2.6l1.8-4.2 3.2 8.4 2-4.2h2.8" />
+                </svg>
+                <span>LATENCY: {switchLatencyMs}ms</span>
+              </span>
+
+              <span className="status-telemetry-item">
+                <span>DROP: {videoHealth.dropped_frames}</span>
+              </span>
+
+              <span className="status-telemetry-item">
+                <span>모니터: {Math.max(1, monitors.length)}대</span>
+              </span>
             </div>
             <div className="status-footer-right">
-              <span>
-                dohyunlim/radiant-presenter · v
-                {appUpdateStatus.current_version || "0.2.5"}
-              </span>
-              <span
-                className={`footer-broadcast-badge ${
-                  isFooterLive ? "is-live" : ""
-                }`}
-              >
-                {isFooterLive ? "BROADCAST LIVE" : "STANDBY"}
-              </span>
+              {isTypingFocus && (
+                <span className="status-typing-lock-chip">입력 모드</span>
+              )}
             </div>
           </footer>
         );
