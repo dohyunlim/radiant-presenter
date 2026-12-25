@@ -423,7 +423,7 @@ $BuiltExeCandidates = @(
     (Join-Path $env:USERPROFILE ".cargo\radiant-target\release\Radiant Presenter.exe"),
     (Join-Path $SystemDir "src-tauri\target\release\radiant-temp.exe")
 )
-$BuiltExeSource = $BuiltExeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+$BuiltExeSource = $BuiltExeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending | Select-Object -First 1
 if (-not $BuiltExeSource) {
     Write-Host "[오류] 빌드된 실행 파일(Radiant Presenter.exe)을 찾을 수 없습니다." -ForegroundColor Red
     exit 1
@@ -433,7 +433,7 @@ $BuiltSetupCandidates = @(
     (Join-Path $SystemDir "src-tauri\target\release\bundle\nsis\$SetupFileName"),
     (Join-Path $env:USERPROFILE ".cargo\radiant-target\release\bundle\nsis\$SetupFileName")
 )
-$BuiltSetupSource = $BuiltSetupCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+$BuiltSetupSource = $BuiltSetupCandidates | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending | Select-Object -First 1
 if (-not $BuiltSetupSource) {
     Write-Host "[오류] 빌드된 NSIS 설치 파일($SetupFileName)을 찾을 수 없습니다." -ForegroundColor Red
     exit 1
@@ -605,6 +605,11 @@ if ($GhPath -and $GhAuthenticated -and (-not [string]::IsNullOrWhiteSpace($Effec
             $ExistingAssets = @($ReleaseObj.assets)
         }
 
+        $MacDmgName = "Radiant Presenter_${Version}_universal.dmg"
+        $MacDmgPath = Join-Path $InstallerDir $MacDmgName
+        $MacAppTarName = "Radiant Presenter_${Version}_universal.app.tar.gz"
+        $MacAppTarPath = Join-Path $InstallerDir $MacAppTarName
+
         $AssetsToUpload = @(
             [pscustomobject]@{
                 LocalPath = $SetupDestPath
@@ -631,6 +636,22 @@ if ($GhPath -and $GhAuthenticated -and (-not [string]::IsNullOrWhiteSpace($Effec
                 MimeType  = "application/json"
             }
         )
+        if (Test-Path -LiteralPath $MacDmgPath) {
+            $AssetsToUpload += [pscustomobject]@{
+                LocalPath = $MacDmgPath
+                AssetName = "Radiant.Presenter_${Version}_universal.dmg"
+                AltNames  = @("Radiant.Presenter_${Version}_universal.dmg", $MacDmgName)
+                MimeType  = "application/octet-stream"
+            }
+        }
+        if (Test-Path -LiteralPath $MacAppTarPath) {
+            $AssetsToUpload += [pscustomobject]@{
+                LocalPath = $MacAppTarPath
+                AssetName = "Radiant.Presenter_${Version}_universal.app.tar.gz"
+                AltNames  = @("Radiant.Presenter_${Version}_universal.app.tar.gz", $MacAppTarName)
+                MimeType  = "application/gzip"
+            }
+        }
 
         foreach ($item in $AssetsToUpload) {
             # Delete matching existing asset(s) if clobbering an existing release

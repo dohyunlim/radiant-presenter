@@ -47,6 +47,8 @@ pub struct VideoPayload {
     pub muted: Option<bool>,
     #[serde(default)]
     pub end_behavior: Option<String>,
+    #[serde(default)]
+    pub playback_rate: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -114,6 +116,8 @@ pub struct SlidePayload {
     pub subtitle_watermark: Option<String>,
     #[serde(default)]
     pub subtitle_plate_custom_json: Option<String>,
+    #[serde(default)]
+    pub horizontal_margin_pct: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -443,6 +447,29 @@ fn is_protected_system_path(dir: &std::path::Path) -> bool {
         || trimmed.ends_with("\\program files (x86)")
         || trimmed.contains("\\windows\\")
         || trimmed.ends_with("\\windows")
+        || trimmed.contains(".app\\contents\\macos")
+        || trimmed.starts_with("\\applications\\")
+        || trimmed == "\\applications"
+        || trimmed.starts_with("\\system\\")
+        || trimmed.starts_with("\\volumes\\")
+        || trimmed.contains("\\apptranslocation\\")
+}
+
+fn resolve_macos_app_support_dir() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let home = std::env::var_os("HOME")?;
+    let home_path = PathBuf::from(home);
+    if home_path.as_os_str().is_empty() {
+        return None;
+    }
+    Some(
+        home_path
+            .join("Library")
+            .join("Application Support")
+            .join("Radiant Presenter"),
+    )
 }
 
 fn is_dir_writable(dir: &std::path::Path) -> bool {
@@ -504,13 +531,28 @@ fn resolve_app_data_root() -> &'static PathBuf {
             }
         }
 
-        // Fallback for read-only / Program Files installations on church PCs
+        // Fallback for read-only / Program Files / macOS .app bundle installations
         let mut fallback_roots: Vec<PathBuf> = Vec::new();
+        if let Some(mac_support) = resolve_macos_app_support_dir() {
+            fallback_roots.push(mac_support);
+        }
         if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
             fallback_roots.push(PathBuf::from(local_app_data).join("Radiant Presenter"));
         }
         if let Some(app_data) = std::env::var_os("APPDATA") {
             fallback_roots.push(PathBuf::from(app_data).join("Radiant Presenter"));
+        }
+        if !cfg!(target_os = "windows") {
+            if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME") {
+                fallback_roots.push(PathBuf::from(xdg_data).join("Radiant Presenter"));
+            } else if let Some(home) = std::env::var_os("HOME") {
+                fallback_roots.push(
+                    PathBuf::from(home)
+                        .join(".local")
+                        .join("share")
+                        .join("Radiant Presenter"),
+                );
+            }
         }
         fallback_roots.push(std::env::temp_dir().join("Radiant Presenter"));
 
@@ -1791,13 +1833,34 @@ fn scan_source_folder() -> Result<Vec<SourceMediaFile>, String> {
     Ok(items)
 }
 
+fn open_folder_in_system_file_manager(dir: &std::path::Path) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(dir).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(dir).spawn();
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
+}
+
+const fn curl_binary_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "curl.exe"
+    } else {
+        "curl"
+    }
+}
+
 #[tauri::command]
 fn open_source_folder() -> Result<String, String> {
     let src_dir = resolve_primary_source_dir();
     let path_str = src_dir.to_string_lossy().to_string();
-    let _ = std::process::Command::new("explorer")
-        .arg(&src_dir)
-        .spawn();
+    open_folder_in_system_file_manager(&src_dir);
     Ok(path_str)
 }
 
@@ -2023,7 +2086,57 @@ fn win32_pick_media_files() -> Vec<PathBuf> {
     win32_open_multi_file_dialog(filter_str, "송출할 동영상 또는 이미지 파일 선택\0")
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+fn macos_open_multi_file_dialog(prompt: &str, allowed_exts: &[&str]) -> Vec<PathBuf> {
+    let escaped_prompt = prompt.replace('\\', "\\\\").replace('"', "\\\"");
+    let types_list = allowed_exts
+        .iter()
+        .map(|ext| format!("\"{}\"", ext))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let script = format!(
+        "try\n\
+           set chosenFiles to choose file with prompt \"{prompt}\" of type {{{types}}} with multiple selections allowed\n\
+           set outLines to \"\"\n\
+           repeat with f in chosenFiles\n\
+             set outLines to outLines & (POSIX path of f) & linefeed\n\
+           end repeat\n\
+           return outLines\n\
+         on error\n\
+           return \"\"\n\
+         end try",
+        prompt = escaped_prompt,
+        types = types_list
+    );
+    let Ok(output) = std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn win32_pick_media_files() -> Vec<PathBuf> {
+    macos_open_multi_file_dialog(
+        "송출할 동영상 또는 이미지 파일 선택",
+        &[
+            "mp4", "mov", "webm", "m4v", "mkv", "avi", "jpg", "jpeg", "png", "webp",
+            "public.movie", "public.image",
+        ],
+    )
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
 fn win32_pick_media_files() -> Vec<PathBuf> {
     Vec::new()
 }
@@ -2034,7 +2147,15 @@ fn win32_pick_plate_image_files() -> Vec<PathBuf> {
     win32_open_multi_file_dialog(filter_str, "자막배경(로워써드) 이미지 선택\0")
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+fn win32_pick_plate_image_files() -> Vec<PathBuf> {
+    macos_open_multi_file_dialog(
+        "자막배경(로워써드) 이미지 선택",
+        &["png", "webp", "jpg", "jpeg", "svg", "public.image"],
+    )
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
 fn win32_pick_plate_image_files() -> Vec<PathBuf> {
     Vec::new()
 }
@@ -2383,9 +2504,7 @@ fn delete_worship_project(file_name: String) -> Result<(), String> {
 fn open_projects_folder() -> Result<String, String> {
     let proj_dir = resolve_projects_dir();
     let path_str = proj_dir.to_string_lossy().to_string();
-    let _ = std::process::Command::new("explorer")
-        .arg(&proj_dir)
-        .spawn();
+    open_folder_in_system_file_manager(&proj_dir);
     Ok(path_str)
 }
 
@@ -2426,52 +2545,13 @@ async fn get_bible_data(version: String) -> Result<String, String> {
         }
     }
 
-    let (fname, embedded_raw) = match code.as_str() {
-        "KRV" => ("bible_krv.js", EMBEDDED_BIBLE_KRV),
-        "NIV" => ("bible_niv.js", EMBEDDED_BIBLE_NIV),
-        _ => ("bible_nkrv.js", EMBEDDED_BIBLE_NKRV),
+    let embedded_raw = match code.as_str() {
+        "KRV" => EMBEDDED_BIBLE_KRV,
+        "NIV" => EMBEDDED_BIBLE_NIV,
+        _ => EMBEDDED_BIBLE_NKRV,
     };
 
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            if !is_protected_system_path(exe_dir) {
-                candidates.push(exe_dir.join("bible").join(fname));
-                candidates.push(exe_dir.join("..").join("성경").join("data").join(fname));
-                if let Some(p1) = exe_dir.parent() {
-                    if let Some(p2) = p1.parent() {
-                        if let Some(p3) = p2.parent() {
-                            candidates.push(p3.join("bible").join(fname));
-                            candidates.push(p3.join("..").join("성경").join("data").join(fname));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        if !is_protected_system_path(&cwd) {
-            candidates.push(cwd.join("bible").join(fname));
-            candidates.push(cwd.join("..").join("성경").join("data").join(fname));
-        }
-    }
-
-    for path in candidates {
-        if path.is_file() {
-            if let Ok(raw) = fs::read_to_string(&path) {
-                let json_str = extract_clean_bible_json(&raw);
-                if !json_str.is_empty() {
-                    cache_mutex
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(code, json_str.clone());
-                    return Ok(json_str);
-                }
-            }
-        }
-    }
-
-    // Zero-failure standalone portable fallback using embedded 66-book Bible DB
+    // Authoritative compiled-in 66-book Bible DB (prevents external sibling folders from shadowing canonical NKRV 4th edition)
     let json_str = extract_clean_bible_json(embedded_raw);
     cache_mutex
         .lock()
@@ -2566,25 +2646,78 @@ fn list_system_fonts() -> Result<Vec<String>, String> {
         return Ok(cached.clone());
     }
 
-    #[cfg(target_os = "windows")]
-    use std::os::windows::process::CommandExt;
+    let mut raw_lines: Vec<String> = Vec::new();
 
-    let mut cmd = std::process::Command::new("powershell.exe");
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Drawing; $fc = New-Object System.Drawing.Text.InstalledFontCollection; $fc.Families | ForEach-Object { $_.Name }",
-    ]);
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Drawing; $fc = New-Object System.Drawing.Text.InstalledFontCollection; $fc.Families | ForEach-Object { $_.Name }",
+        ]);
         cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        if let Ok(output) = cmd.output() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            raw_lines.extend(text.lines().map(|s| s.to_string()));
+        }
     }
 
-    let mut raw_lines: Vec<String> = Vec::new();
-    if let Ok(output) = cmd.output() {
-        let text = String::from_utf8_lossy(&output.stdout);
-        raw_lines.extend(text.lines().map(|s| s.to_string()));
+    #[cfg(target_os = "macos")]
+    {
+        raw_lines.extend(
+            [
+                "Apple SD Gothic Neo",
+                "AppleMyungjo",
+                "NanumGothic",
+                "NanumMyeongjo",
+                "Helvetica Neue",
+                "Helvetica",
+                "Arial",
+                "Avenir Next",
+                "Menlo",
+            ]
+            .iter()
+            .map(|s| s.to_string()),
+        );
+        let mut font_dirs = vec![
+            PathBuf::from("/System/Library/Fonts"),
+            PathBuf::from("/System/Library/Fonts/Supplemental"),
+            PathBuf::from("/Library/Fonts"),
+        ];
+        if let Some(home) = std::env::var_os("HOME") {
+            font_dirs.push(PathBuf::from(home).join("Library").join("Fonts"));
+        }
+        for dir in font_dirs {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(ext.as_str(), "ttf" | "otf" | "ttc") {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        let cleaned = stem
+                            .trim_start_matches('.')
+                            .split('-')
+                            .next()
+                            .unwrap_or(stem)
+                            .replace('_', " ")
+                            .trim()
+                            .to_string();
+                        if !cleaned.is_empty() {
+                            raw_lines.push(cleaned);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     let fonts = normalize_and_sort_system_font_names(raw_lines);
@@ -2812,15 +2945,15 @@ fn fetch_remote_html_utf8(url: &str) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     use std::os::windows::process::CommandExt;
 
-    // 1. Primary fast native Windows curl.exe
-    let mut cmd = std::process::Command::new("curl.exe");
+    // 1. Primary fast native system curl (curl.exe on Windows, /usr/bin/curl on macOS/Linux)
+    let mut cmd = std::process::Command::new(curl_binary_name());
     cmd.args([
         "-s",
         "-L",
         "--max-time",
         "8",
         "-A",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
         url,
     ]);
     #[cfg(target_os = "windows")]
@@ -2834,25 +2967,25 @@ fn fetch_remote_html_utf8(url: &str) -> Result<String, String> {
         }
     }
 
-    // 2. Fallback to PowerShell Invoke-WebRequest if curl.exe is unavailable
-    let mut ps_cmd = std::process::Command::new("powershell");
-    ps_cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        &format!(
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (Invoke-WebRequest -Uri '{}' -UseBasicParsing -UserAgent 'Mozilla/5.0').Content",
-            url.replace('\'', "%27")
-        ),
-    ]);
+    // 2. Windows fallback to PowerShell Invoke-WebRequest if curl.exe is unavailable
     #[cfg(target_os = "windows")]
     {
+        let mut ps_cmd = std::process::Command::new("powershell");
+        ps_cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!(
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (Invoke-WebRequest -Uri '{}' -UseBasicParsing -UserAgent 'Mozilla/5.0').Content",
+                url.replace('\'', "%27")
+            ),
+        ]);
         ps_cmd.creation_flags(0x08000000);
-    }
 
-    if let Ok(output) = ps_cmd.output() {
-        if output.status.success() && !output.stdout.is_empty() {
-            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        if let Ok(output) = ps_cmd.output() {
+            if output.status.success() && !output.stdout.is_empty() {
+                return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+            }
         }
     }
 
@@ -3725,8 +3858,8 @@ fn execute_neon_http_sql_query(
     let _temp_guard = TempRequestFileGuard(temp_path.clone());
     let temp_file_str = temp_path.to_string_lossy().to_string();
 
-    // 1. Primary fast headless Windows curl.exe
-    let mut cmd = std::process::Command::new("curl.exe");
+    // 1. Primary fast headless system curl (curl.exe on Windows, /usr/bin/curl on macOS/Linux)
+    let mut cmd = std::process::Command::new(curl_binary_name());
     cmd.args([
         "-s",
         "-S",
@@ -3768,6 +3901,8 @@ fn execute_neon_http_sql_query(
         Err(_) => true,
     };
 
+    let _ = should_fallback_to_powershell;
+    #[cfg(target_os = "windows")]
     if should_fallback_to_powershell {
         let ps_escape = |s: &str| s.replace('\'', "''");
         let ps_script = format!(
@@ -4367,6 +4502,9 @@ fn normalize_saved_github_repo_input(github_repo: &str) -> Result<String, String
 }
 
 fn resolve_runtime_update_config_path() -> PathBuf {
+    if let Some(mac_support) = resolve_macos_app_support_dir() {
+        return mac_support.join("update-config.json");
+    }
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
         let p = PathBuf::from(local_app_data);
         if !p.as_os_str().is_empty() {
@@ -4437,6 +4575,17 @@ fn read_configured_github_repo() -> String {
 }
 
 fn detect_install_mode() -> String {
+    if cfg!(target_os = "macos") {
+        let in_app_bundle = std::env::current_exe()
+            .ok()
+            .map(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS"))
+            .unwrap_or(false);
+        return if in_app_bundle {
+            "dmg".to_string()
+        } else {
+            "portable".to_string()
+        };
+    }
     let is_nsis = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("uninstall.exe").is_file()))
@@ -4471,8 +4620,8 @@ fn fetch_github_latest_release_json(repo: &str) -> Result<String, String> {
 
     let api_url = format!("https://api.github.com/repos/{}/releases/latest", repo);
 
-    // 1. Primary native Windows curl.exe (hidden window)
-    let mut cmd = std::process::Command::new("curl.exe");
+    // 1. Primary native system curl
+    let mut cmd = std::process::Command::new(curl_binary_name());
     cmd.args([
         "-s",
         "-L",
@@ -4480,6 +4629,10 @@ fn fetch_github_latest_release_json(repo: &str) -> Result<String, String> {
         "10",
         "-H",
         "Accept: application/vnd.github+json",
+        "-H",
+        "Cache-Control: no-cache",
+        "-H",
+        "Pragma: no-cache",
         "-H",
         "User-Agent: Radiant-Presenter-Updater",
         &api_url,
@@ -4495,33 +4648,33 @@ fn fetch_github_latest_release_json(repo: &str) -> Result<String, String> {
         }
     }
 
-    // 2. Fallback to PowerShell Invoke-RestMethod if curl.exe is unavailable
-    let ps_script = format!(
-        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
-         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
-         try {{ \
-           $r = Invoke-RestMethod -Uri '{}' -Headers @{{ 'Accept'='application/vnd.github+json'; 'User-Agent'='Radiant-Presenter-Updater' }} -TimeoutSec 10; \
-           $r | ConvertTo-Json -Depth 10 -Compress \
-         }} catch {{ \
-           if ($_.Exception.Response -and ([int]$_.Exception.Response.StatusCode -eq 404)) {{ \
-             Write-Output '{{\"message\":\"Not Found\"}}' \
-           }} else {{ \
-             exit 1 \
-           }} \
-         }}",
-        api_url.replace('\'', "%27")
-    );
-
-    let mut ps_cmd = std::process::Command::new("powershell.exe");
-    ps_cmd.args(["-NoProfile", "-NonInteractive", "-Command", &ps_script]);
+    // 2. Windows fallback to PowerShell Invoke-RestMethod if curl.exe is unavailable
     #[cfg(target_os = "windows")]
     {
-        ps_cmd.creation_flags(0x08000000);
-    }
+        let ps_script = format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
+             try {{ \
+               $r = Invoke-RestMethod -Uri '{}' -Headers @{{ 'Accept'='application/vnd.github+json'; 'Cache-Control'='no-cache'; 'User-Agent'='Radiant-Presenter-Updater' }} -TimeoutSec 10; \
+               $r | ConvertTo-Json -Depth 10 -Compress \
+             }} catch {{ \
+               if ($_.Exception.Response -and ([int]$_.Exception.Response.StatusCode -eq 404)) {{ \
+                 Write-Output '{{\"message\":\"Not Found\"}}' \
+               }} else {{ \
+                 exit 1 \
+               }} \
+             }}",
+            api_url.replace('\'', "%27")
+        );
 
-    if let Ok(output) = ps_cmd.output() {
-        if output.status.success() && !output.stdout.is_empty() {
-            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        let mut ps_cmd = std::process::Command::new("powershell.exe");
+        ps_cmd.args(["-NoProfile", "-NonInteractive", "-Command", &ps_script]);
+        ps_cmd.creation_flags(0x08000000);
+
+        if let Ok(output) = ps_cmd.output() {
+            if output.status.success() && !output.stdout.is_empty() {
+                return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+            }
         }
     }
 
@@ -4571,13 +4724,15 @@ fn download_update_file_with_progress(
     let dest_str = dest_path.to_string_lossy().to_string();
     let _ = fs::remove_file(dest_path);
 
-    let mut cmd = std::process::Command::new("curl.exe");
+    let mut cmd = std::process::Command::new(curl_binary_name());
     cmd.args([
         "-s",
         "-L",
         "--fail",
         "--max-time",
         "300",
+        "-H",
+        "Cache-Control: no-cache",
         "-H",
         "User-Agent: Radiant-Presenter-Updater",
         "-o",
@@ -4643,69 +4798,69 @@ fn download_update_file_with_progress(
 
     let _ = fs::remove_file(dest_path);
 
-    // Fallback to PowerShell Invoke-WebRequest
-    let ps_script = format!(
-        "$ProgressPreference = 'SilentlyContinue'; \
-         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
-         Invoke-WebRequest -Uri '{}' -OutFile '{}' -UseBasicParsing -Headers @{{ 'User-Agent'='Radiant-Presenter-Updater' }} -TimeoutSec 300",
-        url.replace('\'', "%27"),
-        dest_str.replace('\'', "''")
-    );
-    let mut ps_cmd = std::process::Command::new("powershell.exe");
-    ps_cmd
-        .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    // Windows fallback to PowerShell Invoke-WebRequest
     #[cfg(target_os = "windows")]
     {
+        let ps_script = format!(
+            "$ProgressPreference = 'SilentlyContinue'; \
+             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
+             Invoke-WebRequest -Uri '{}' -OutFile '{}' -UseBasicParsing -Headers @{{ 'User-Agent'='Radiant-Presenter-Updater' }} -TimeoutSec 300",
+            url.replace('\'', "%27"),
+            dest_str.replace('\'', "''")
+        );
+        let mut ps_cmd = std::process::Command::new("powershell.exe");
+        ps_cmd
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         ps_cmd.creation_flags(0x08000000);
-    }
 
-    if let Ok(mut ps_child) = ps_cmd.spawn() {
-        let mut tick_count: u64 = 0;
-        let mut last_percent: u8 = 0;
-        let mut last_tenth_mb: u64 = u64::MAX;
+        if let Ok(mut ps_child) = ps_cmd.spawn() {
+            let mut tick_count: u64 = 0;
+            let mut last_percent: u8 = 0;
+            let mut last_tenth_mb: u64 = u64::MAX;
 
-        loop {
-            match ps_child.try_wait() {
-                Ok(None) => {
-                    std::thread::sleep(std::time::Duration::from_millis(120));
-                    tick_count += 1;
-                    let cur_bytes = fs::metadata(dest_path).map(|m| m.len()).unwrap_or(0);
-                    let cur_tenth_mb = cur_bytes / 102_400;
-                    let (percent, msg) =
-                        compute_download_progress_step(cur_bytes, expected_size, tick_count);
-                    if percent != last_percent || cur_tenth_mb != last_tenth_mb {
-                        last_percent = percent;
-                        last_tenth_mb = cur_tenth_mb;
-                        emit_update_progress(app, "downloading", percent, &msg);
+            loop {
+                match ps_child.try_wait() {
+                    Ok(None) => {
+                        std::thread::sleep(std::time::Duration::from_millis(120));
+                        tick_count += 1;
+                        let cur_bytes = fs::metadata(dest_path).map(|m| m.len()).unwrap_or(0);
+                        let cur_tenth_mb = cur_bytes / 102_400;
+                        let (percent, msg) =
+                            compute_download_progress_step(cur_bytes, expected_size, tick_count);
+                        if percent != last_percent || cur_tenth_mb != last_tenth_mb {
+                            last_percent = percent;
+                            last_tenth_mb = cur_tenth_mb;
+                            emit_update_progress(app, "downloading", percent, &msg);
+                        }
                     }
-                }
-                Ok(Some(status)) => {
-                    if status.success() && dest_path.is_file() {
-                        let final_bytes = fs::metadata(dest_path)
-                            .map(|m| m.len())
-                            .unwrap_or(expected_size);
-                        let effective_total = if expected_size > 0 {
-                            expected_size
-                        } else {
-                            final_bytes
-                        };
-                        let (_, done_msg) = compute_download_progress_step(
-                            effective_total,
-                            effective_total,
-                            tick_count,
-                        );
-                        emit_update_progress(app, "downloading", 78, &done_msg);
-                        return Ok(());
+                    Ok(Some(status)) => {
+                        if status.success() && dest_path.is_file() {
+                            let final_bytes = fs::metadata(dest_path)
+                                .map(|m| m.len())
+                                .unwrap_or(expected_size);
+                            let effective_total = if expected_size > 0 {
+                                expected_size
+                            } else {
+                                final_bytes
+                            };
+                            let (_, done_msg) = compute_download_progress_step(
+                                effective_total,
+                                effective_total,
+                                tick_count,
+                            );
+                            emit_update_progress(app, "downloading", 78, &done_msg);
+                            return Ok(());
+                        }
+                        break;
                     }
-                    break;
-                }
-                Err(_) => {
-                    let _ = ps_child.kill();
-                    let _ = ps_child.wait();
-                    break;
+                    Err(_) => {
+                        let _ = ps_child.kill();
+                        let _ = ps_child.wait();
+                        break;
+                    }
                 }
             }
         }
@@ -4752,7 +4907,15 @@ fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
             .map_err(|e| format!("외부 브라우저를 열지 못했습니다: {}", e))?;
         return Ok(());
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        return std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("외부 브라우저를 열지 못했습니다: {}", e));
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     Err("외부 브라우저를 열지 못했습니다.".to_string())
 }
 
@@ -4873,6 +5036,62 @@ fn classify_release_exe_assets(
     )
 }
 
+fn classify_release_macos_assets(
+    assets: &[serde_json::Value],
+    arch: &str,
+) -> (Option<String>, u64, Option<String>, u64) {
+    let mut best_dmg_url: Option<String> = None;
+    let mut best_dmg_size: u64 = 0;
+    let mut best_dmg_score: u8 = 0;
+
+    let mut best_app_url: Option<String> = None;
+    let mut best_app_size: u64 = 0;
+
+    let want_arm = arch == "aarch64";
+
+    for asset in assets {
+        let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let lower = name.to_ascii_lowercase();
+        let browser_url = asset
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let size = asset.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+        if browser_url.is_empty() {
+            continue;
+        }
+
+        if lower.ends_with(".dmg") {
+            let is_universal = lower.contains("universal");
+            let is_arm = lower.contains("aarch64") || lower.contains("arm64");
+            let is_x64 = lower.contains("x64") || lower.contains("x86_64");
+            let score = if is_universal {
+                4
+            } else if (want_arm && is_arm) || (!want_arm && is_x64) {
+                3
+            } else if !is_arm && !is_x64 {
+                2
+            } else {
+                1
+            };
+            if score > best_dmg_score {
+                best_dmg_score = score;
+                best_dmg_url = Some(browser_url.to_string());
+                best_dmg_size = size;
+            }
+        } else if (lower.ends_with(".app.tar.gz") || lower.ends_with("-macos.zip"))
+            && best_app_url.is_none()
+        {
+            best_app_url = Some(browser_url.to_string());
+            best_app_size = size;
+        }
+    }
+
+    (best_dmg_url, best_dmg_size, best_app_url, best_app_size)
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn build_apply_update_ps_script(
     pid: u32,
     downloaded_path: &str,
@@ -4935,7 +5154,21 @@ fn build_apply_update_ps_script(
                  Start-Process -FilePath $CurrentExePath -WorkingDirectory $ExeDir\r\n\
              }}\r\n\
          }} else {{\r\n\
-             Start-Process -FilePath $DownloadedFile -ArgumentList \"/S\", \"/D=$ExeDir\" -Wait\r\n\
+             Start-Sleep -Milliseconds 600\r\n\
+             $NsisArgs = \"/S /D=$ExeDir\"\r\n\
+             $ProbeFile = Join-Path $ExeDir \".radiant_upd_probe_$OldPid.tmp\"\r\n\
+             $NeedsAdmin = $false\r\n\
+             try {{\r\n\
+                 [System.IO.File]::WriteAllText($ProbeFile, 'ok')\r\n\
+                 Remove-Item -LiteralPath $ProbeFile -Force -ErrorAction SilentlyContinue\r\n\
+             }} catch {{\r\n\
+                 $NeedsAdmin = $true\r\n\
+             }}\r\n\
+             if ($NeedsAdmin) {{\r\n\
+                 Start-Process -FilePath $DownloadedFile -ArgumentList $NsisArgs -Verb RunAs -Wait\r\n\
+             }} else {{\r\n\
+                 Start-Process -FilePath $DownloadedFile -ArgumentList $NsisArgs -Wait\r\n\
+             }}\r\n\
              Remove-Item -LiteralPath $DownloadedFile -Force -ErrorAction SilentlyContinue\r\n\
              $NsisExe = Join-Path $ExeDir 'Radiant Presenter.exe'\r\n\
              if (Test-Path -LiteralPath $NsisExe) {{\r\n\
@@ -5066,7 +5299,13 @@ async fn check_for_app_update(
         ) = val
             .get("assets")
             .and_then(|v| v.as_array())
-            .map(|assets| classify_release_exe_assets(assets))
+            .map(|assets| {
+                if cfg!(target_os = "macos") {
+                    classify_release_macos_assets(assets, std::env::consts::ARCH)
+                } else {
+                    classify_release_exe_assets(assets)
+                }
+            })
             .unwrap_or((None, 0, None, 0));
 
         Ok(UpdateCheckResult {
@@ -5141,7 +5380,12 @@ async fn install_app_update(app: AppHandle, payload: InstallUpdatePayload) -> Re
         emit_update_progress(&app, "error", 0, &msg);
         return Err(msg);
     }
-    let dest_path = update_dir.join(format!("update_{}_{}.exe", pid, kind));
+    let update_ext = if cfg!(target_os = "macos") {
+        "dmg"
+    } else {
+        "exe"
+    };
+    let dest_path = update_dir.join(format!("update_{}_{}.{}", pid, kind, update_ext));
 
     let dl_dest = dest_path.clone();
     let dl_url = download_url.clone();
@@ -5185,16 +5429,19 @@ async fn install_app_update(app: AppHandle, payload: InstallUpdatePayload) -> Re
             ));
         }
 
-        let mut header = [0u8; 2];
-        let mut f = File::open(&verify_dest)
-            .map_err(|_| "다운로드된 파일을 열 수 없습니다.".to_string())?;
-        if f.read_exact(&mut header).is_err() || header != [0x4D, 0x5A] {
-            drop(f);
-            let _ = fs::remove_file(&verify_dest);
-            return Err(
-                "다운로드된 파일이 유효한 Windows 실행 파일(MZ)이 아니어서 설치를 중단했습니다."
-                    .to_string(),
-            );
+        #[cfg(target_os = "windows")]
+        {
+            let mut header = [0u8; 2];
+            let mut f = File::open(&verify_dest)
+                .map_err(|_| "다운로드된 파일을 열 수 없습니다.".to_string())?;
+            if f.read_exact(&mut header).is_err() || header != [0x4D, 0x5A] {
+                drop(f);
+                let _ = fs::remove_file(&verify_dest);
+                return Err(
+                    "다운로드된 파일이 유효한 Windows 실행 파일(MZ)이 아니어서 설치를 중단했습니다."
+                        .to_string(),
+                );
+            }
         }
         Ok(())
     })
@@ -5207,62 +5454,85 @@ async fn install_app_update(app: AppHandle, payload: InstallUpdatePayload) -> Re
         return Err(err_msg);
     }
 
-    emit_update_progress(
-        &app,
-        "restarting",
-        100,
-        "업데이트 적용을 위해 프로그램을 자동으로 재시작합니다...",
-    );
-
-    let ps_helper = build_apply_update_ps_script(
-        pid,
-        &dest_path.to_string_lossy(),
-        &current_exe_path.to_string_lossy(),
-        &exe_dir_path.to_string_lossy(),
-        &kind,
-        uninstall_exists,
-    );
-
-    let script_path = update_dir.join(format!("apply_update_{}.ps1", pid));
-    let mut script_bytes = Vec::with_capacity(3 + ps_helper.len());
-    script_bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]); // UTF-8 BOM for Korean path safety
-    script_bytes.extend_from_slice(ps_helper.as_bytes());
-
-    if let Err(e) = fs::write(&script_path, &script_bytes) {
-        let msg = format!("업데이트 적용 스크립트를 생성하지 못했습니다: {}", e);
-        emit_update_progress(&app, "error", 0, &msg);
-        return Err(msg);
-    }
-
-    let mut ps_cmd = std::process::Command::new("powershell.exe");
-    ps_cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-WindowStyle",
-        "Hidden",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        &script_path.to_string_lossy(),
-    ]);
-    #[cfg(target_os = "windows")]
+    #[cfg(target_os = "macos")]
     {
-        use std::os::windows::process::CommandExt;
-        ps_cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        let _ = (&current_exe_path, &exe_dir_path, uninstall_exists);
+        emit_update_progress(
+            &app,
+            "restarting",
+            100,
+            "다운로드된 macOS 설치 이미지(.dmg)를 마운트하고 엽니다...",
+        );
+        std::process::Command::new("open")
+            .arg(&dest_path)
+            .spawn()
+            .map_err(|e| {
+                let msg = format!("macOS 설치 이미지(.dmg)를 열지 못했습니다: {}", e);
+                emit_update_progress(&app, "error", 0, &msg);
+                msg
+            })?;
+        return Ok(());
     }
 
-    if let Err(e) = ps_cmd.spawn() {
-        let msg = format!("업데이트 적용 프로세스를 시작하지 못했습니다: {}", e);
-        emit_update_progress(&app, "error", 0, &msg);
-        return Err(msg);
+    #[cfg(not(target_os = "macos"))]
+    {
+        emit_update_progress(
+            &app,
+            "restarting",
+            100,
+            "업데이트 적용을 위해 프로그램을 자동으로 재시작합니다...",
+        );
+
+        let ps_helper = build_apply_update_ps_script(
+            pid,
+            &dest_path.to_string_lossy(),
+            &current_exe_path.to_string_lossy(),
+            &exe_dir_path.to_string_lossy(),
+            &kind,
+            uninstall_exists,
+        );
+
+        let script_path = update_dir.join(format!("apply_update_{}.ps1", pid));
+        let mut script_bytes = Vec::with_capacity(3 + ps_helper.len());
+        script_bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]); // UTF-8 BOM for Korean path safety
+        script_bytes.extend_from_slice(ps_helper.as_bytes());
+
+        if let Err(e) = fs::write(&script_path, &script_bytes) {
+            let msg = format!("업데이트 적용 스크립트를 생성하지 못했습니다: {}", e);
+            emit_update_progress(&app, "error", 0, &msg);
+            return Err(msg);
+        }
+
+        let mut ps_cmd = std::process::Command::new("powershell.exe");
+        ps_cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            &script_path.to_string_lossy(),
+        ]);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            ps_cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+
+        if let Err(e) = ps_cmd.spawn() {
+            let msg = format!("업데이트 적용 프로세스를 시작하지 못했습니다: {}", e);
+            emit_update_progress(&app, "error", 0, &msg);
+            return Err(msg);
+        }
+
+        let _ = tauri::async_runtime::spawn_blocking(|| {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        })
+        .await;
+
+        std::process::exit(0);
     }
-
-    let _ = tauri::async_runtime::spawn_blocking(|| {
-        std::thread::sleep(std::time::Duration::from_millis(400));
-    })
-    .await;
-
-    std::process::exit(0);
 }
 
 #[tauri::command]
@@ -5331,8 +5601,18 @@ async fn close_slide_editor_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn sync_decks_between_windows(app: AppHandle, payload: DecksSyncPayload) -> Result<(), String> {
-    app.emit("decks-synced", payload).map_err(|e| e.to_string())
+fn sync_decks_between_windows(
+    app: AppHandle,
+    window: WebviewWindow,
+    payload: DecksSyncPayload,
+) -> Result<(), String> {
+    let sender_label = window.label();
+    for (label, target_win) in app.webview_windows() {
+        if label != sender_label {
+            let _ = target_win.emit("decks-synced", &payload);
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -6082,7 +6362,8 @@ mod updater_tests {
         assert!(script.contains("Start-Sleep -Milliseconds 400"));
         assert!(script.contains("$BackupExePath = \"$CurrentExePath.old\""));
         assert!(script.contains("-gt 1MB"));
-        assert!(script.contains("ArgumentList \"/S\", \"/D=$ExeDir\" -Wait"));
+        assert!(script.contains("$NsisArgs = \"/S /D=$ExeDir\""));
+        assert!(script.contains("ArgumentList $NsisArgs -Wait"));
     }
 
     #[test]
@@ -6224,6 +6505,7 @@ mod subtitle_plate_tests {
         assert_eq!(parsed_legacy.subtitle_plate_id, None);
         assert_eq!(parsed_legacy.subtitle_watermark, None);
         assert_eq!(parsed_legacy.subtitle_plate_custom_json, None);
+        assert_eq!(parsed_legacy.horizontal_margin_pct, None);
 
         let full_json = r#"{
             "id": 2,
@@ -6237,7 +6519,8 @@ mod subtitle_plate_tests {
             "sent_epoch_ms": 1700000000100.0,
             "subtitle_plate_id": "radiant-daniel-twotone",
             "subtitle_watermark": "Radiant Church · The Foursquare Church",
-            "subtitle_plate_custom_json": "{\"layout\":\"twotone\"}"
+            "subtitle_plate_custom_json": "{\"layout\":\"twotone\"}",
+            "horizontal_margin_pct": 3.5
         }"#;
         let parsed_full: SlidePayload = serde_json::from_str(full_json).unwrap();
         assert_eq!(
@@ -6251,6 +6534,25 @@ mod subtitle_plate_tests {
         assert_eq!(
             parsed_full.subtitle_plate_custom_json.as_deref(),
             Some("{\"layout\":\"twotone\"}")
+        );
+        assert_eq!(parsed_full.horizontal_margin_pct, Some(3.5));
+
+        let nkrv_json: serde_json::Value = serde_json::from_str(&super::extract_clean_bible_json(
+            super::EMBEDDED_BIBLE_NKRV,
+        ))
+        .unwrap();
+        assert_eq!(nkrv_json["bookCount"], 66);
+        assert_eq!(
+            nkrv_json["books"][39]["chapters"][5][9],
+            "나라가 임하시오며 뜻이 하늘에서 이루어진 것 같이 땅에서도 이루어지이다"
+        );
+        assert_eq!(
+            nkrv_json["books"][22]["chapters"][40][9],
+            "두려워하지 말라 내가 너와 함께 함이라 놀라지 말라 나는 네 하나님이 됨이라 내가 너를 굳세게 하리라 참으로 너를 도와 주리라 참으로 나의 의로운 오른손으로 너를 붙들리라"
+        );
+        assert_eq!(
+            nkrv_json["books"][65]["chapters"][21][20],
+            "주 예수의 은혜가 모든 자들에게 있을지어다 아멘"
         );
 
         let serialized = serde_json::to_value(&parsed_full).unwrap();
@@ -7405,5 +7707,36 @@ mod tests {
         };
         let serialized_bugs = serde_json::to_string(&bugs_item).unwrap();
         assert!(!serialized_bugs.contains("offline_lyrics"));
+    }
+
+    #[test]
+    fn macos_protected_paths_and_dmg_asset_classification_work() {
+        assert!(crate::is_protected_system_path(std::path::Path::new(
+            "/Applications/Radiant Presenter.app/Contents/MacOS"
+        )));
+        assert!(crate::is_protected_system_path(std::path::Path::new(
+            "/Volumes/Radiant Presenter/Radiant Presenter.app/Contents/MacOS"
+        )));
+
+        let assets = vec![
+            serde_json::json!({
+                "name": "Radiant.Presenter_0.2.5_x64-setup.exe",
+                "browser_download_url": "https://example.com/win-setup.exe",
+                "size": 5800000
+            }),
+            serde_json::json!({
+                "name": "Radiant.Presenter_0.2.5_x64.dmg",
+                "browser_download_url": "https://example.com/mac-x64.dmg",
+                "size": 14200000
+            }),
+            serde_json::json!({
+                "name": "Radiant.Presenter_0.2.5_universal.dmg",
+                "browser_download_url": "https://example.com/mac-universal.dmg",
+                "size": 24500000
+            }),
+        ];
+        let (dmg_url, dmg_size, _, _) = crate::classify_release_macos_assets(&assets, "aarch64");
+        assert_eq!(dmg_url.as_deref(), Some("https://example.com/mac-universal.dmg"));
+        assert_eq!(dmg_size, 24500000);
     }
 }
