@@ -1,0 +1,1344 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>Radiant Presenter — 초고화질 무선 직결 카메라</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #07080A;
+      color: #F4F5F8;
+      font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      user-select: none;
+    }
+    .stage {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    video#preview {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #000;
+      transition: transform 160ms ease;
+    }
+    video#preview.is-front {
+      transform: scaleX(-1);
+    }
+    .hud-top {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: max(14px, env(safe-area-inset-left));
+      right: max(14px, env(safe-area-inset-right));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .hud-top > * { pointer-events: auto; }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(12, 14, 18, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #F59E0B;
+      flex-shrink: 0;
+    }
+    .status-pill.is-live {
+      border-color: rgba(16, 185, 129, 0.82);
+      background: rgba(9, 24, 18, 0.90);
+    }
+    .status-pill.is-live .dot {
+      background: #10B981;
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.28);
+    }
+    .status-pill.is-relay {
+      border-color: rgba(245, 158, 11, 0.85);
+      background: rgba(34, 22, 7, 0.92);
+    }
+    .status-pill.is-relay .dot {
+      background: #F59E0B;
+      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25);
+    }
+    .res-badge {
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(12, 14, 18, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #D4D8E2;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .rotate-hint {
+      position: fixed;
+      top: calc(max(12px, env(safe-area-inset-top)) + 42px);
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 13px;
+      border-radius: 999px;
+      background: rgba(14, 16, 22, 0.88);
+      border: 1px solid rgba(59, 130, 246, 0.48);
+      color: #DBEAFE;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .rotate-hint.is-hidden { display: none; }
+
+    .hud-bottom {
+      position: fixed;
+      bottom: max(14px, env(safe-area-inset-bottom));
+      left: max(14px, env(safe-area-inset-left));
+      right: max(14px, env(safe-area-inset-right));
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      z-index: 10;
+    }
+    .zoom-bar {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 14px;
+      border-radius: 12px;
+      background: rgba(12, 14, 18, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+    }
+    .zoom-bar.is-visible { display: flex; }
+    .zoom-bar span {
+      font-size: 12px;
+      font-weight: 700;
+      min-width: 42px;
+      font-variant-numeric: tabular-nums;
+    }
+    .zoom-bar input[type="range"] {
+      flex: 1;
+      accent-color: #3B82F6;
+    }
+    .ctrl-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .ctrl-btn, .ctrl-select {
+      height: 40px;
+      padding: 0 13px;
+      border-radius: 10px;
+      background: rgba(17, 19, 25, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #F4F5F8;
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .ctrl-btn:active { transform: scale(0.97); }
+    .ctrl-btn.is-active {
+      background: rgba(59, 130, 246, 0.28);
+      border-color: #3B82F6;
+      color: #FFFFFF;
+    }
+    .ctrl-btn.is-danger {
+      background: rgba(239, 68, 68, 0.22);
+      border-color: rgba(239, 68, 68, 0.65);
+      color: #FECACA;
+    }
+    .center-prompt {
+      position: fixed;
+      inset: 0;
+      background: rgba(7, 8, 10, 0.92);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      z-index: 25;
+      gap: 14px;
+    }
+    .center-prompt.is-hidden { display: none; }
+    .prompt-title { font-size: 19px; font-weight: 800; }
+    .prompt-desc {
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: #A7AFBE;
+      max-width: 340px;
+    }
+    .start-cta {
+      height: 48px;
+      padding: 0 24px;
+      border-radius: 12px;
+      border: none;
+      background: #2563EB;
+      color: #FFF;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .dim-curtain {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.95);
+      color: rgba(255, 255, 255, 0.36);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      z-index: 40;
+      text-align: center;
+      padding: 20px;
+    }
+    .dim-curtain.is-active { display: flex; }
+    .dim-curtain strong { font-size: 14px; color: rgba(255, 255, 255, 0.52); }
+    .dim-curtain span { font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <video id="preview" autoplay muted playsinline></video>
+  </div>
+
+  <div class="hud-top">
+    <div id="statusPill" class="status-pill">
+      <span class="dot"></span>
+      <span id="statusText">연결 준비 중...</span>
+    </div>
+    <div id="resBadge" class="res-badge">FHD 1080p 대기</div>
+  </div>
+
+  <div id="rotateHint" class="rotate-hint is-hidden">
+    휴대폰을 가로로 눕히면 세로 확대 손실 없이 16:9 원본 초고화질로 송출됩니다
+  </div>
+
+  <div class="hud-bottom">
+    <div id="zoomBar" class="zoom-bar">
+      <span id="zoomLabel">1.0x</span>
+      <input id="zoomRange" type="range" min="1" max="4" step="0.1" value="1" />
+    </div>
+    <div class="ctrl-row">
+      <button id="flipBtn" type="button" class="ctrl-btn">후면/전면</button>
+      <button id="lensBtn" type="button" class="ctrl-btn" style="display:none;">렌즈 변경</button>
+      <select id="qualitySelect" class="ctrl-select" aria-label="송출 화질">
+        <option value="1080p30" selected>FHD 1080p 초선명 (30fps · 권장)</option>
+        <option value="1080p60">FHD 1080p 60fps (초부드러움)</option>
+        <option value="2160p30">4K UHD 2160p (5GHz 고속 Wi-Fi)</option>
+        <option value="720p30">HD 720p (약한 와이파이)</option>
+      </select>
+      <button id="torchBtn" type="button" class="ctrl-btn" style="display:none;">조명</button>
+      <button id="dimBtn" type="button" class="ctrl-btn">화면 어둡게</button>
+      <button id="stopBtn" type="button" class="ctrl-btn is-danger">종료</button>
+    </div>
+  </div>
+
+  <div id="startOverlay" class="center-prompt is-hidden">
+    <div class="prompt-title" id="overlayTitle">Radiant 초고화질 무선 직결 카메라</div>
+    <div class="prompt-desc" id="overlayDesc">
+      아래 버튼을 눌러 카메라 권한을 허용하면 방송실 송출 화면으로 H.264 하드웨어 초고화질 영상이 바로 직결됩니다.
+    </div>
+    <button id="startBtn" type="button" class="start-cta">카메라 송출 시작</button>
+  </div>
+
+  <div id="dimCurtain" class="dim-curtain">
+    <strong>Radiant Presenter H.264 초고화질 실시간 송출 중</strong>
+    <span>배터리 절약 및 예배당 눈부심 방지 모드입니다.<br/>화면을 두 번 탭하면 다시 밝아집니다.</span>
+  </div>
+
+  <script>
+    (function () {
+      var BROKERS = [
+        "wss://broker.emqx.io:8084/mqtt",
+        "wss://broker.hivemq.com:8884/mqtt"
+      ];
+      var ICE_SERVERS = [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" },
+        { urls: "stun:stun2.l.google.com:19302" },
+        { urls: "stun:stun.cloudflare.com:3478" }
+      ];
+      var AUX_MIME = {
+        "video/rtx": 1,
+        "video/red": 1,
+        "video/ulpfec": 1,
+        "video/flexfec-03": 1
+      };
+      var QUALITY_PRESETS = {
+        "1080p30": { w: 1920, h: 1080, fps: 30, bitrate: 12000000 },
+        "1080p60": { w: 1920, h: 1080, fps: 60, bitrate: 16000000 },
+        "2160p30": { w: 3840, h: 2160, fps: 30, bitrate: 24000000 },
+        "720p30":  { w: 1280, h: 720,  fps: 30, bitrate: 5000000 }
+      };
+
+      var params = new URLSearchParams(window.location.search);
+      var roomId = (params.get("room") || "").trim();
+
+      var videoEl = document.getElementById("preview");
+      var statusPill = document.getElementById("statusPill");
+      var statusText = document.getElementById("statusText");
+      var resBadge = document.getElementById("resBadge");
+      var rotateHint = document.getElementById("rotateHint");
+      var zoomBar = document.getElementById("zoomBar");
+      var zoomRange = document.getElementById("zoomRange");
+      var zoomLabel = document.getElementById("zoomLabel");
+      var flipBtn = document.getElementById("flipBtn");
+      var lensBtn = document.getElementById("lensBtn");
+      var qualitySelect = document.getElementById("qualitySelect");
+      var torchBtn = document.getElementById("torchBtn");
+      var dimBtn = document.getElementById("dimBtn");
+      var stopBtn = document.getElementById("stopBtn");
+      var startOverlay = document.getElementById("startOverlay");
+      var overlayTitle = document.getElementById("overlayTitle");
+      var overlayDesc = document.getElementById("overlayDesc");
+      var startBtn = document.getElementById("startBtn");
+      var dimCurtain = document.getElementById("dimCurtain");
+
+      var facingMode = "environment";
+      var qualityKey = "1080p30";
+      var rearDeviceIds = [];
+      var selectedRearDeviceIdx = -1;
+      var currentStream = null;
+      var phoneSessionId = "ph_" + Math.random().toString(36).slice(2, 10);
+      var senderId = "phs_" + Math.random().toString(36).slice(2, 9);
+      var sigTopic = "radiant/cam/v2/" + roomId + "/sig";
+      var frameTopic = "radiant/cam/v2/" + roomId + "/frm";
+
+      var mqttConns = [];
+      var seenIds = {};
+      var seenOrder = [];
+      var helloTimer = null;
+      var fallbackWatchdogTimer = null;
+      var relayUpgradeRetryTimer = null;
+      var hasHostAck = false;
+      var hasHostConfirmedDirectLive = false;
+
+      // Multi-peer map: targetPeerId -> peerEntry ("out-xxx" = 100% full-res projector, "main-preview" = lightweight preview)
+      var peers = {};
+
+      var relayActive = false;
+      var relayCanvas = document.createElement("canvas");
+      var relayCtx = relayCanvas.getContext("2d");
+      var relayWaitingAck = false;
+      var relayLastSendMs = 0;
+      var relayPaceTimer = null;
+
+      var wakeLock = null;
+      var torchOn = false;
+      var isStopped = false;
+      var lastTapMs = 0;
+
+      function getQualityPreset() {
+        return QUALITY_PRESETS[qualityKey] || QUALITY_PRESETS["1080p30"];
+      }
+
+      // Prioritize Hardware H.264 (VideoToolbox on iOS, MediaCodec on Galaxy/Android) FIRST, preserving RTX packet recovery:
+      function preferHardwareH264OnSenderPc(targetPc) {
+        try {
+          if (typeof RTCRtpSender === "undefined" || typeof RTCRtpSender.getCapabilities !== "function") return;
+          var caps = RTCRtpSender.getCapabilities("video");
+          if (!caps || !caps.codecs || !caps.codecs.length) return;
+
+          function scorePrimary(c) {
+            var mime = (c.mimeType || "").toLowerCase();
+            var fmtp = (c.sdpFmtpLine || "").toLowerCase();
+            if (mime === "video/h264") {
+              if (fmtp.indexOf("profile-level-id=64") !== -1) return 100; // High Profile
+              if (fmtp.indexOf("profile-level-id=4d") !== -1) return 96;  // Main Profile
+              if (fmtp.indexOf("profile-level-id=42") !== -1) return 92;  // Baseline Profile
+              return 90;
+            }
+            if (mime === "video/h265" || mime === "video/hevc") return 85;
+            if (mime === "video/vp8") return 60;
+            if (mime === "video/vp9") return 20;
+            if (mime === "video/av1") return 10;
+            return 15;
+          }
+
+          var primary = [];
+          var aux = [];
+          for (var i = 0; i < caps.codecs.length; i++) {
+            var c = caps.codecs[i];
+            var mime = (c.mimeType || "").toLowerCase();
+            if (AUX_MIME[mime]) aux.push(c);
+            else primary.push(c);
+          }
+          primary.sort(function (a, b) { return scorePrimary(b) - scorePrimary(a); });
+          var ordered = primary.concat(aux);
+
+          var trs = targetPc.getTransceivers ? targetPc.getTransceivers() : [];
+          for (var t = 0; t < trs.length; t++) {
+            if (trs[t].setCodecPreferences && trs[t].sender && trs[t].sender.track && trs[t].sender.track.kind === "video") {
+              trs[t].setCodecPreferences(ordered);
+            }
+          }
+        } catch (e) {}
+      }
+
+      function encodeVarLen(len) {
+        var out = [];
+        var n = len;
+        do {
+          var d = n % 128;
+          n = Math.floor(n / 128);
+          if (n > 0) d |= 0x80;
+          out.push(d);
+        } while (n > 0);
+        return out;
+      }
+
+      function encodeUtf8Field(str) {
+        var u = new TextEncoder().encode(str);
+        var out = new Uint8Array(2 + u.length);
+        out[0] = (u.length >> 8) & 0xff;
+        out[1] = u.length & 0xff;
+        out.set(u, 2);
+        return out;
+      }
+
+      function createMqttConn(url, idx, onSubReady, onSignalJson) {
+        var state = {
+          ws: null,
+          rx: new Uint8Array(0),
+          ping: null,
+          reconn: null,
+          closed: false,
+          isSubscribed: false,
+          clientId: "rdp_" + idx + "_" + Math.random().toString(36).slice(2, 10)
+        };
+
+        function cleanupWs() {
+          state.isSubscribed = false;
+          state.rx = new Uint8Array(0);
+          if (state.ping) { clearInterval(state.ping); state.ping = null; }
+          if (state.ws) {
+            var old = state.ws;
+            state.ws = null;
+            old.onopen = old.onmessage = old.onerror = old.onclose = null;
+            try { old.close(); } catch (e) {}
+          }
+        }
+
+        function schedReconn() {
+          if (state.closed) return;
+          if (state.reconn) clearTimeout(state.reconn);
+          state.reconn = setTimeout(connect, 2200);
+        }
+
+        function drain() {
+          while (state.rx.length >= 2) {
+            var b0 = state.rx[0];
+            var pType = b0 >> 4;
+            var i = 1, mult = 1, rem = 0, ok = false;
+            while (i < state.rx.length && i <= 4) {
+              var b = state.rx[i++];
+              rem += (b & 0x7f) * mult;
+              mult *= 128;
+              if ((b & 0x80) === 0) { ok = true; break; }
+            }
+            if (!ok) return;
+            var total = i + rem;
+            if (state.rx.length < total) return;
+            var body = state.rx.subarray(i, total);
+            state.rx = state.rx.slice(total);
+
+            if (pType === 2) {
+              var tf = encodeUtf8Field(sigTopic);
+              var bLen = 2 + tf.length + 1;
+              var vh = encodeVarLen(bLen);
+              var pkt = new Uint8Array(1 + vh.length + bLen);
+              pkt[0] = 0x82;
+              pkt.set(vh, 1);
+              var off = 1 + vh.length;
+              pkt[off++] = 0; pkt[off++] = 1;
+              pkt.set(tf, off);
+              pkt[off + tf.length] = 0;
+              try { state.ws.send(pkt); } catch (e) {}
+            } else if (pType === 9) {
+              if (!state.isSubscribed) {
+                state.isSubscribed = true;
+                onSubReady();
+              }
+            } else if (pType === 3 && body.length >= 2) {
+              var qos = (b0 >> 1) & 0x03;
+              var tLen = (body[0] << 8) | body[1];
+              var pOff = 2 + tLen + (qos > 0 ? 2 : 0);
+              if (pOff <= body.length) {
+                var topic = new TextDecoder().decode(body.subarray(2, 2 + tLen));
+                if (topic === sigTopic) {
+                  try {
+                    var txt = new TextDecoder().decode(body.subarray(pOff));
+                    var msg = JSON.parse(txt);
+                    onSignalJson(msg);
+                  } catch (e) {}
+                }
+              }
+            }
+          }
+        }
+
+        function connect() {
+          if (state.closed) return;
+          cleanupWs();
+          var ws;
+          try { ws = new WebSocket(url, "mqtt"); } catch (e) { schedReconn(); return; }
+          ws.binaryType = "arraybuffer";
+          state.ws = ws;
+
+          ws.onopen = function () {
+            if (state.closed || state.ws !== ws) return;
+            var cid = encodeUtf8Field(state.clientId);
+            var proto = new Uint8Array([0, 4, 77, 81, 84, 84, 4, 2, 0, 30]);
+            var bLen = proto.length + cid.length;
+            var vh = encodeVarLen(bLen);
+            var pkt = new Uint8Array(1 + vh.length + bLen);
+            pkt[0] = 0x10;
+            pkt.set(vh, 1);
+            pkt.set(proto, 1 + vh.length);
+            pkt.set(cid, 1 + vh.length + proto.length);
+            try { ws.send(pkt); } catch (e) {}
+            state.ping = setInterval(function () {
+              if (state.ws === ws && ws.readyState === 1) {
+                try { ws.send(new Uint8Array([0xc0, 0x00])); } catch (e) {}
+              }
+            }, 20000);
+          };
+
+          ws.onmessage = function (ev) {
+            if (state.closed || state.ws !== ws || !(ev.data instanceof ArrayBuffer)) return;
+            var ch = new Uint8Array(ev.data);
+            if (state.rx.length === 0) {
+              state.rx = ch;
+            } else {
+              var m = new Uint8Array(state.rx.length + ch.length);
+              m.set(state.rx, 0);
+              m.set(ch, state.rx.length);
+              state.rx = m;
+            }
+            drain();
+          };
+
+          ws.onerror = function () {};
+          ws.onclose = function () {
+            if (state.closed || state.ws !== ws) return;
+            state.isSubscribed = false;
+            schedReconn();
+          };
+        }
+
+        state.publish = function (topic, bytes) {
+          if (!state.ws || state.ws.readyState !== 1) return false;
+          if (state.ws.bufferedAmount > 140000) return false;
+          var tf = encodeUtf8Field(topic);
+          var bLen = tf.length + bytes.length;
+          var vh = encodeVarLen(bLen);
+          var pkt = new Uint8Array(1 + vh.length + bLen);
+          pkt[0] = 0x30;
+          pkt.set(vh, 1);
+          pkt.set(tf, 1 + vh.length);
+          pkt.set(bytes, 1 + vh.length + tf.length);
+          try { state.ws.send(pkt); return true; } catch (e) { return false; }
+        };
+
+        state.close = function () {
+          state.closed = true;
+          if (state.reconn) { clearTimeout(state.reconn); state.reconn = null; }
+          cleanupWs();
+        };
+
+        connect();
+        return state;
+      }
+
+      function sendSignal(obj) {
+        obj.id = senderId + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+        obj.from = senderId;
+        obj.phoneSessionId = phoneSessionId;
+        var bytes = new TextEncoder().encode(JSON.stringify(obj));
+        for (var i = 0; i < mqttConns.length; i++) {
+          mqttConns[i].publish(sigTopic, bytes);
+        }
+      }
+
+      function publishBinaryFrame(jpegBytes) {
+        for (var i = 0; i < mqttConns.length; i++) {
+          if (mqttConns[i].isSubscribed && mqttConns[i].publish(frameTopic, jpegBytes)) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function setStatus(text, mode) {
+        statusText.textContent = text;
+        statusPill.classList.remove("is-live", "is-relay");
+        if (mode === "direct") statusPill.classList.add("is-live");
+        else if (mode === "relay") statusPill.classList.add("is-relay");
+      }
+
+      function updateOrientationHint() {
+        var isPortrait = window.innerHeight > window.innerWidth;
+        if (isPortrait && !isStopped) rotateHint.classList.remove("is-hidden");
+        else rotateHint.classList.add("is-hidden");
+      }
+      window.addEventListener("resize", updateOrientationHint);
+      window.addEventListener("orientationchange", updateOrientationHint);
+
+      async function requestScreenWakeLock() {
+        if (!("wakeLock" in navigator)) return;
+        try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
+      }
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "visible" && !isStopped) requestScreenWakeLock();
+      });
+
+      // Only called AFTER setLocalDescription so p.encodings[0] already exists per W3C JSEP:
+      async function tuneVideoSender(sender, role) {
+        if (!sender || typeof sender.getParameters !== "function") return;
+        try {
+          var p = sender.getParameters();
+          if (!p || !p.encodings || !p.encodings.length) return;
+          var preset = getQualityPreset();
+
+          if (role === "preview") {
+            var curH = Math.min(videoEl.videoWidth || preset.w, videoEl.videoHeight || preset.h) || preset.h;
+            var scaleDown = curH >= 2000 ? 4.0 : curH >= 1000 ? 2.0 : 1.5;
+            p.encodings[0].scaleResolutionDownBy = scaleDown;
+            p.encodings[0].maxBitrate = 1800000;
+            p.encodings[0].maxFramerate = 30;
+          } else {
+            p.encodings[0].scaleResolutionDownBy = 1.0;
+            p.encodings[0].maxBitrate = preset.bitrate;
+            p.encodings[0].maxFramerate = preset.fps;
+            if ("priority" in p.encodings[0]) p.encodings[0].priority = "high";
+            if ("networkPriority" in p.encodings[0]) p.encodings[0].networkPriority = "high";
+          }
+          p.degradationPreference = "balanced";
+          await sender.setParameters(p);
+        } catch (e) {}
+      }
+
+      async function refreshRearLensList(activeTrack) {
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== "function") return;
+        try {
+          var devs = await navigator.mediaDevices.enumerateDevices();
+          var rears = devs.filter(function (d) {
+            return d.kind === "videoinput" && !/front|전면|selfie|user/i.test(d.label || "");
+          });
+          rearDeviceIds = rears.map(function (d) { return d.deviceId; }).filter(Boolean);
+          if (facingMode === "environment" && rearDeviceIds.length > 1) {
+            lensBtn.style.display = "inline-flex";
+            var curId = activeTrack && activeTrack.getSettings ? activeTrack.getSettings().deviceId : "";
+            var idx = rearDeviceIds.indexOf(curId);
+            if (idx >= 0) selectedRearDeviceIdx = idx;
+          } else {
+            lensBtn.style.display = "none";
+          }
+        } catch (e) {}
+      }
+
+      async function openCameraStream(explicitDeviceId) {
+        var preset = getQualityPreset();
+        var baseFacing = explicitDeviceId
+          ? { deviceId: { exact: explicitDeviceId } }
+          : { facingMode: { ideal: facingMode } };
+
+        var tries = [
+          {
+            video: Object.assign({}, baseFacing, {
+              width: { ideal: preset.w },
+              height: { ideal: preset.h },
+              frameRate: { ideal: preset.fps }
+            }),
+            audio: false
+          },
+          {
+            video: Object.assign({}, baseFacing, {
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+              frameRate: { ideal: 30 }
+            }),
+            audio: false
+          },
+          { video: baseFacing, audio: false },
+          { video: true, audio: false }
+        ];
+
+        var stream = null;
+        var lastErr = null;
+        for (var i = 0; i < tries.length; i++) {
+          try { stream = await navigator.mediaDevices.getUserMedia(tries[i]); break; }
+          catch (err) { lastErr = err; }
+        }
+        if (!stream) throw lastErr || new Error("카메라를 열 수 없습니다.");
+
+        var track = stream.getVideoTracks()[0];
+
+        var oldStream = currentStream;
+        currentStream = stream;
+        videoEl.srcObject = stream;
+        if (facingMode === "user") videoEl.classList.add("is-front");
+        else videoEl.classList.remove("is-front");
+        try { await videoEl.play(); } catch (e) {}
+
+        updateTrackCapabilitiesUI(track);
+        refreshRearLensList(track);
+        setTimeout(updateResolutionBadge, 280);
+
+        if (track) {
+          var peerIds = Object.keys(peers);
+          for (var pIdx = 0; pIdx < peerIds.length; pIdx++) {
+            var entry = peers[peerIds[pIdx]];
+            if (entry && entry.sender) {
+              try {
+                await entry.sender.replaceTrack(track);
+                await tuneVideoSender(entry.sender, entry.role);
+              } catch (e) {}
+            }
+          }
+        }
+
+        if (oldStream) {
+          oldStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+        }
+        sendMetaToDesktop();
+        return stream;
+      }
+
+      function updateResolutionBadge() {
+        var w = videoEl.videoWidth || 0;
+        var h = videoEl.videoHeight || 0;
+        if (w > 0 && h > 0) {
+          var lens = facingMode === "user" ? "전면" : "후면";
+          resBadge.textContent = lens + " " + w + "x" + h;
+        }
+      }
+      videoEl.addEventListener("loadedmetadata", function () {
+        updateResolutionBadge();
+        sendMetaToDesktop();
+      });
+
+      function updateTrackCapabilitiesUI(track) {
+        torchOn = false;
+        torchBtn.classList.remove("is-active");
+        if (!track || typeof track.getCapabilities !== "function") {
+          zoomBar.classList.remove("is-visible");
+          torchBtn.style.display = "none";
+          return;
+        }
+        try {
+          var caps = track.getCapabilities() || {};
+          if (caps.zoom && caps.zoom.max > (caps.zoom.min || 1)) {
+            var zMin = caps.zoom.min || 1;
+            var zMax = Math.min(6, caps.zoom.max);
+            zoomRange.min = String(zMin);
+            zoomRange.max = String(zMax);
+            zoomRange.step = String(caps.zoom.step || 0.1);
+            zoomRange.value = String(zMin);
+            zoomLabel.textContent = Number(zMin).toFixed(1) + "x";
+            zoomBar.classList.add("is-visible");
+          } else {
+            zoomBar.classList.remove("is-visible");
+          }
+          torchBtn.style.display = caps.torch ? "inline-flex" : "none";
+        } catch (e) {
+          zoomBar.classList.remove("is-visible");
+          torchBtn.style.display = "none";
+        }
+      }
+
+      function sendMetaToDesktop() {
+        var preset = getQualityPreset();
+        sendSignal({
+          type: "cam-meta",
+          width: videoEl.videoWidth || preset.w,
+          height: videoEl.videoHeight || preset.h,
+          facingMode: facingMode
+        });
+      }
+
+      function isAnyPeerConnected() {
+        var keys = Object.keys(peers);
+        for (var i = 0; i < keys.length; i++) {
+          if (peers[keys[i]] && peers[keys[i]].isConnected) return true;
+        }
+        return false;
+      }
+
+      function closeSinglePeer(targetPeerId) {
+        var entry = peers[targetPeerId];
+        if (!entry) return;
+        delete peers[targetPeerId];
+        if (entry.disconnectGraceTimer) {
+          clearTimeout(entry.disconnectGraceTimer);
+          entry.disconnectGraceTimer = null;
+        }
+        if (entry.pc) {
+          entry.pc.onicecandidate = null;
+          entry.pc.onconnectionstatechange = null;
+          entry.pc.oniceconnectionstatechange = null;
+          try { entry.pc.close(); } catch (e) {}
+        }
+      }
+
+      function closeAllPeers() {
+        var keys = Object.keys(peers);
+        for (var i = 0; i < keys.length; i++) {
+          closeSinglePeer(keys[i]);
+        }
+      }
+
+      function scheduleFallbackWatchdog(delayMs) {
+        if (fallbackWatchdogTimer) {
+          clearTimeout(fallbackWatchdogTimer);
+        }
+        fallbackWatchdogTimer = setTimeout(function () {
+          fallbackWatchdogTimer = null;
+          if (!isStopped && !isAnyPeerConnected() && !hasHostConfirmedDirectLive) {
+            startEmergencyRelayLoop();
+          }
+        }, delayMs || 10000);
+      }
+
+      function startEmergencyRelayLoop() {
+        if (relayActive || isStopped || isAnyPeerConnected() || hasHostConfirmedDirectLive) return;
+        relayActive = true;
+        relayWaitingAck = false;
+        setStatus("외부망 중계 모드 — Wi-Fi를 켜고 같은 공유기에 연결하면 초고화질 직결됩니다", "relay");
+
+        // Periodically attempt direct WebRTC upgrade in case user turns on Wi-Fi:
+        if (relayUpgradeRetryTimer) clearInterval(relayUpgradeRetryTimer);
+        relayUpgradeRetryTimer = setInterval(function () {
+          if (!relayActive || isStopped || isAnyPeerConnected()) return;
+          sendHello();
+        }, 9000);
+
+        function pumpNextRelayFrame() {
+          if (!relayActive || isStopped || isAnyPeerConnected() || hasHostConfirmedDirectLive) return;
+          if (!videoEl || videoEl.readyState < 2) {
+            relayPaceTimer = setTimeout(pumpNextRelayFrame, 60);
+            return;
+          }
+          if (relayWaitingAck && Date.now() - relayLastSendMs < 360) {
+            relayPaceTimer = setTimeout(pumpNextRelayFrame, 25);
+            return;
+          }
+          var vw = videoEl.videoWidth || 0;
+          var vh = videoEl.videoHeight || 0;
+          if (vw <= 0 || vh <= 0) {
+            relayPaceTimer = setTimeout(pumpNextRelayFrame, 60);
+            return;
+          }
+
+          // Lightweight 960x540 @ 0.60 (~28KB) avoids TCP head-of-line freeze on cellular fallback:
+          var maxDim = 960;
+          var scale = Math.min(1, maxDim / Math.max(vw, vh));
+          var cw = Math.max(2, Math.round(vw * scale));
+          var ch = Math.max(2, Math.round(vh * scale));
+          if (relayCanvas.width !== cw || relayCanvas.height !== ch) {
+            relayCanvas.width = cw;
+            relayCanvas.height = ch;
+          }
+
+          try {
+            relayCtx.drawImage(videoEl, 0, 0, cw, ch);
+            relayCanvas.toBlob(function (blob) {
+              if (!blob || !relayActive || isStopped || isAnyPeerConnected()) return;
+              blob.arrayBuffer().then(function (ab) {
+                if (relayActive && !isStopped && !isAnyPeerConnected()) {
+                  if (publishBinaryFrame(new Uint8Array(ab))) {
+                    relayWaitingAck = true;
+                    relayLastSendMs = Date.now();
+                  }
+                  relayPaceTimer = setTimeout(pumpNextRelayFrame, 65);
+                }
+              }).catch(function () {
+                relayPaceTimer = setTimeout(pumpNextRelayFrame, 75);
+              });
+            }, "image/jpeg", 0.60);
+          } catch (e) {
+            relayPaceTimer = setTimeout(pumpNextRelayFrame, 75);
+          }
+        }
+
+        pumpNextRelayFrame();
+      }
+
+      function stopEmergencyRelayLoop() {
+        relayActive = false;
+        relayWaitingAck = false;
+        if (relayPaceTimer) {
+          clearTimeout(relayPaceTimer);
+          relayPaceTimer = null;
+        }
+        if (relayUpgradeRetryTimer) {
+          clearInterval(relayUpgradeRetryTimer);
+          relayUpgradeRetryTimer = null;
+        }
+      }
+
+      async function startDirectPeerForViewer(targetPeerId, role) {
+        if (isStopped || !currentStream) return;
+        closeSinglePeer(targetPeerId);
+
+        if (typeof RTCPeerConnection === "undefined") {
+          startEmergencyRelayLoop();
+          return;
+        }
+
+        var nextPc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        var entry = {
+          id: targetPeerId,
+          role: role === "preview" ? "preview" : "output",
+          pc: nextPc,
+          sender: null,
+          hasRemoteDesc: false,
+          pendingViewerIce: [],
+          isOfferSent: false,
+          pendingLocalIce: [],
+          isConnected: false,
+          disconnectGraceTimer: null
+        };
+        peers[targetPeerId] = entry;
+
+        var tracks = currentStream.getVideoTracks();
+        if (tracks.length > 0) {
+          entry.sender = nextPc.addTrack(tracks[0], currentStream);
+          preferHardwareH264OnSenderPc(nextPc);
+        }
+
+        nextPc.onicecandidate = function (ev) {
+          if (!ev.candidate || peers[targetPeerId] !== entry || isStopped) return;
+          var candJson = ev.candidate.toJSON();
+          if (entry.isOfferSent) {
+            sendSignal({
+              type: "phone-ice",
+              targetPeerId: targetPeerId,
+              candidate: candJson
+            });
+          } else {
+            entry.pendingLocalIce.push(candJson);
+          }
+        };
+
+        var markPeerConnected = function () {
+          if (peers[targetPeerId] !== entry || isStopped) return;
+          if (entry.disconnectGraceTimer) {
+            clearTimeout(entry.disconnectGraceTimer);
+            entry.disconnectGraceTimer = null;
+          }
+          entry.isConnected = true;
+          stopEmergencyRelayLoop();
+          if (fallbackWatchdogTimer) {
+            clearTimeout(fallbackWatchdogTimer);
+            fallbackWatchdogTimer = null;
+          }
+          setStatus("LIVE · 하드웨어 H.264 초선명 무지연 직결 송출 중", "direct");
+          if (entry.sender) {
+            tuneVideoSender(entry.sender, entry.role);
+            setTimeout(function () {
+              if (peers[targetPeerId] === entry) tuneVideoSender(entry.sender, entry.role);
+            }, 800);
+          }
+        };
+
+        var handlePeerFault = function (immediate) {
+          if (peers[targetPeerId] !== entry || isStopped) return;
+          if (immediate) {
+            entry.isConnected = false;
+            hasHostConfirmedDirectLive = isAnyPeerConnected();
+            if (!isAnyPeerConnected()) {
+              scheduleFallbackWatchdog(3500);
+            }
+            return;
+          }
+          // Transient Wi-Fi roaming / packet loss grace window (6 seconds):
+          if (!entry.disconnectGraceTimer) {
+            entry.disconnectGraceTimer = setTimeout(function () {
+              entry.disconnectGraceTimer = null;
+              if (peers[targetPeerId] !== entry || isStopped) return;
+              var st = nextPc.connectionState;
+              var ist = nextPc.iceConnectionState;
+              if (st !== "connected" && ist !== "connected" && ist !== "completed") {
+                entry.isConnected = false;
+                hasHostConfirmedDirectLive = isAnyPeerConnected();
+                if (!isAnyPeerConnected()) {
+                  startEmergencyRelayLoop();
+                }
+              }
+            }, 6000);
+          }
+        };
+
+        nextPc.onconnectionstatechange = function () {
+          if (peers[targetPeerId] !== entry || isStopped) return;
+          var st = nextPc.connectionState;
+          if (st === "connected") markPeerConnected();
+          else if (st === "failed") handlePeerFault(true);
+          else if (st === "disconnected") handlePeerFault(false);
+        };
+
+        nextPc.oniceconnectionstatechange = function () {
+          if (peers[targetPeerId] !== entry || isStopped) return;
+          var ist = nextPc.iceConnectionState;
+          if (ist === "connected" || ist === "completed") markPeerConnected();
+          else if (ist === "failed") handlePeerFault(true);
+          else if (ist === "disconnected") handlePeerFault(false);
+        };
+
+        try {
+          // Pure unmodified JSEP Offer -> setLocalDescription -> setParameters -> Trickle ICE:
+          var offer = await nextPc.createOffer();
+          await nextPc.setLocalDescription(offer);
+          if (isStopped || peers[targetPeerId] !== entry) return;
+
+          if (entry.sender) {
+            await tuneVideoSender(entry.sender, entry.role);
+          }
+
+          var localDesc = nextPc.localDescription || offer;
+          sendSignal({
+            type: "phone-offer",
+            targetPeerId: targetPeerId,
+            role: entry.role,
+            sdp: {
+              type: localDesc.type,
+              sdp: localDesc.sdp
+            }
+          });
+          entry.isOfferSent = true;
+
+          while (entry.pendingLocalIce.length > 0) {
+            var queuedCand = entry.pendingLocalIce.shift();
+            if (queuedCand) {
+              sendSignal({
+                type: "phone-ice",
+                targetPeerId: targetPeerId,
+                candidate: queuedCand
+              });
+            }
+          }
+        } catch (e) {
+          entry.isConnected = false;
+          if (!isAnyPeerConnected()) {
+            scheduleFallbackWatchdog(2500);
+          }
+        }
+      }
+
+      async function onIncomingSignal(msg) {
+        if (!msg || msg.from === senderId || isStopped) return;
+        if (msg.id) {
+          if (seenIds[msg.id]) return;
+          seenIds[msg.id] = 1;
+          seenOrder.push(msg.id);
+          if (seenOrder.length > 400) {
+            var old = seenOrder.shift();
+            delete seenIds[old];
+          }
+        }
+
+        if (msg.type === "host-ready") {
+          hasHostAck = false;
+          sendHello();
+          return;
+        }
+
+        if (msg.type === "host-ack") {
+          if (msg.phoneSessionId && msg.phoneSessionId !== phoneSessionId) return;
+          if (!hasHostAck) {
+            hasHostAck = true;
+            if (!isAnyPeerConnected()) {
+              setStatus("하드웨어 H.264 초고화질 직결 연결 중...", "pending");
+            }
+            scheduleFallbackWatchdog(10000);
+            if (!msg.protocolVersion || Number(msg.protocolVersion) < 4) {
+              await startDirectPeerForViewer("main-preview", "output");
+            }
+          }
+          return;
+        }
+
+        if (msg.type === "viewer-join") {
+          if (msg.phoneSessionId && msg.phoneSessionId !== phoneSessionId) return;
+          hasHostAck = true;
+          var joinId = msg.targetPeerId || "main-preview";
+          var joinRole = msg.role === "preview" ? "preview" : "output";
+          if (!isAnyPeerConnected()) {
+            scheduleFallbackWatchdog(10000);
+          }
+          await startDirectPeerForViewer(joinId, joinRole);
+          return;
+        }
+
+        if (msg.type === "viewer-leave") {
+          if (msg.targetPeerId) {
+            closeSinglePeer(msg.targetPeerId);
+          }
+          return;
+        }
+
+        if ((msg.type === "viewer-answer" || msg.type === "host-answer") && msg.sdp) {
+          var ansPeerId = msg.targetPeerId || "main-preview";
+          var ansEntry = peers[ansPeerId];
+          if (!ansEntry || !ansEntry.pc) return;
+          try {
+            await ansEntry.pc.setRemoteDescription({
+              type: msg.sdp.type,
+              sdp: msg.sdp.sdp
+            });
+            ansEntry.hasRemoteDesc = true;
+            while (ansEntry.pendingViewerIce.length > 0) {
+              var c = ansEntry.pendingViewerIce.shift();
+              if (c) await ansEntry.pc.addIceCandidate(c).catch(function () {});
+            }
+          } catch (e) {}
+          return;
+        }
+
+        if ((msg.type === "viewer-ice" || msg.type === "host-ice") && msg.candidate) {
+          var icePeerId = msg.targetPeerId || "main-preview";
+          var iceEntry = peers[icePeerId];
+          if (!iceEntry || !iceEntry.pc) return;
+          if (iceEntry.hasRemoteDesc) {
+            await iceEntry.pc.addIceCandidate(msg.candidate).catch(function () {});
+          } else {
+            iceEntry.pendingViewerIce.push(msg.candidate);
+          }
+          return;
+        }
+
+        if (msg.type === "webrtc-live") {
+          hasHostConfirmedDirectLive = true;
+          stopEmergencyRelayLoop();
+          if (fallbackWatchdogTimer) {
+            clearTimeout(fallbackWatchdogTimer);
+            fallbackWatchdogTimer = null;
+          }
+          setStatus("LIVE · 하드웨어 H.264 초선명 무지연 직결 송출 중", "direct");
+          return;
+        }
+
+        if (msg.type === "request-relay-frames") {
+          if (!isAnyPeerConnected() && !hasHostConfirmedDirectLive) {
+            startEmergencyRelayLoop();
+          }
+          return;
+        }
+
+        if (msg.type === "relay-ack") {
+          relayWaitingAck = false;
+          return;
+        }
+
+        if (msg.type === "remote-disconnect") {
+          stopEverything("방송실 PC에서 카메라 연결을 종료했습니다.");
+        }
+      }
+
+      function sendHello() {
+        if (isStopped) return;
+        var preset = getQualityPreset();
+        sendSignal({
+          type: "phone-hello",
+          protocolVersion: 4,
+          width: videoEl.videoWidth || preset.w,
+          height: videoEl.videoHeight || preset.h,
+          facingMode: facingMode
+        });
+      }
+
+      function connectSignalingBus() {
+        for (var i = 0; i < mqttConns.length; i++) mqttConns[i].close();
+        mqttConns = [];
+        closeAllPeers();
+        hasHostAck = false;
+        hasHostConfirmedDirectLive = false;
+        phoneSessionId = "ph_" + Math.random().toString(36).slice(2, 10);
+
+        setStatus("방송실 Radiant Presenter 연결 중...", "pending");
+
+        var anyReady = false;
+        for (var b = 0; b < BROKERS.length; b++) {
+          mqttConns.push(createMqttConn(
+            BROKERS[b],
+            b,
+            function () {
+              if (!anyReady) {
+                anyReady = true;
+                sendHello();
+              }
+            },
+            onIncomingSignal
+          ));
+        }
+
+        if (helloTimer) clearInterval(helloTimer);
+        helloTimer = setInterval(function () {
+          if (!isStopped && !hasHostAck) {
+            sendHello();
+          }
+        }, 1600);
+      }
+
+      // If user turns on Wi-Fi while in LTE relay mode, automatically upgrade to Direct Hardware H.264!
+      function handleNetworkInterfaceChange() {
+        if (isStopped || !currentStream) return;
+        if (relayActive || !isAnyPeerConnected()) {
+          hasHostAck = false;
+          phoneSessionId = "ph_" + Math.random().toString(36).slice(2, 10);
+          sendHello();
+        }
+      }
+      window.addEventListener("online", handleNetworkInterfaceChange);
+      if (navigator.connection && typeof navigator.connection.addEventListener === "function") {
+        navigator.connection.addEventListener("change", handleNetworkInterfaceChange);
+      }
+
+      function stopEverything(reasonMsg) {
+        isStopped = true;
+        stopEmergencyRelayLoop();
+        if (fallbackWatchdogTimer) { clearTimeout(fallbackWatchdogTimer); fallbackWatchdogTimer = null; }
+        if (helloTimer) { clearInterval(helloTimer); helloTimer = null; }
+        dimCurtain.classList.remove("is-active");
+        sendSignal({ type: "phone-stopped" });
+        closeAllPeers();
+        for (var i = 0; i < mqttConns.length; i++) mqttConns[i].close();
+        mqttConns = [];
+        if (currentStream) {
+          currentStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+          currentStream = null;
+        }
+        videoEl.srcObject = null;
+        setStatus("송출 종료됨", "pending");
+        overlayTitle.textContent = "카메라 송출이 종료되었습니다";
+        overlayDesc.textContent = reasonMsg || "다시 연결하려면 아래 버튼을 눌러주세요.";
+        startBtn.style.display = "inline-flex";
+        startBtn.textContent = "다시 카메라 연결하기";
+        startOverlay.classList.remove("is-hidden");
+      }
+
+      flipBtn.addEventListener("click", async function () {
+        facingMode = facingMode === "environment" ? "user" : "environment";
+        selectedRearDeviceIdx = -1;
+        try { await openCameraStream(); } catch (e) {}
+      });
+
+      lensBtn.addEventListener("click", async function () {
+        if (rearDeviceIds.length < 2) return;
+        selectedRearDeviceIdx = (selectedRearDeviceIdx + 1) % rearDeviceIds.length;
+        try { await openCameraStream(rearDeviceIds[selectedRearDeviceIdx]); } catch (e) {}
+      });
+
+      qualitySelect.addEventListener("change", async function () {
+        qualityKey = qualitySelect.value || "1080p30";
+        var explicitId = (facingMode === "environment" && selectedRearDeviceIdx >= 0 && rearDeviceIds[selectedRearDeviceIdx])
+          ? rearDeviceIds[selectedRearDeviceIdx]
+          : undefined;
+        try { await openCameraStream(explicitId); } catch (e) {}
+      });
+
+      zoomRange.addEventListener("input", function () {
+        var z = Number(zoomRange.value) || 1;
+        zoomLabel.textContent = z.toFixed(1) + "x";
+        if (!currentStream) return;
+        var track = currentStream.getVideoTracks()[0];
+        if (track && typeof track.applyConstraints === "function") {
+          track.applyConstraints({ advanced: [{ zoom: z }] }).catch(function () {});
+        }
+      });
+
+      torchBtn.addEventListener("click", function () {
+        if (!currentStream) return;
+        var track = currentStream.getVideoTracks()[0];
+        if (!track || typeof track.applyConstraints !== "function") return;
+        torchOn = !torchOn;
+        track.applyConstraints({ advanced: [{ torch: torchOn }] })
+          .then(function () {
+            if (torchOn) torchBtn.classList.add("is-active");
+            else torchBtn.classList.remove("is-active");
+          })
+          .catch(function () { torchOn = false; });
+      });
+
+      dimBtn.addEventListener("click", function () {
+        dimCurtain.classList.add("is-active");
+      });
+
+      dimCurtain.addEventListener("click", function () {
+        var now = Date.now();
+        if (now - lastTapMs < 400) dimCurtain.classList.remove("is-active");
+        lastTapMs = now;
+      });
+
+      stopBtn.addEventListener("click", function () {
+        stopEverything("스마트폰에서 실시간 카메라 송출을 종료했습니다.");
+      });
+
+      async function bootSession() {
+        if (!roomId) {
+          setStatus("QR 코드 정보 없음", "pending");
+          overlayTitle.textContent = "Radiant Presenter QR 코드로 접속해 주세요";
+          overlayDesc.textContent = "방송실 PC의 Radiant Presenter 우측 카메라 바에서 [QR연결] 버튼을 눌러 나타나는 QR 코드를 스캔해 주세요.";
+          startBtn.style.display = "none";
+          startOverlay.classList.remove("is-hidden");
+          return;
+        }
+        isStopped = false;
+        startOverlay.classList.add("is-hidden");
+        updateOrientationHint();
+        try {
+          await openCameraStream();
+          await requestScreenWakeLock();
+          connectSignalingBus();
+        } catch (err) {
+          setStatus("카메라 권한 필요", "pending");
+          overlayTitle.textContent = "카메라 접근 권한을 허용해 주세요";
+          overlayDesc.textContent = "아래 [카메라 송출 시작] 버튼을 누르고 브라우저 카메라 권한 요청에서 [허용]을 선택해 주세요.";
+          startBtn.style.display = "inline-flex";
+          startBtn.textContent = "카메라 송출 시작";
+          startOverlay.classList.remove("is-hidden");
+        }
+      }
+
+      startBtn.addEventListener("click", function () { bootSession(); });
+      bootSession();
+    })();
+  </script>
+</body>
+</html>
