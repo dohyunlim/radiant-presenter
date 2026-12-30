@@ -354,7 +354,7 @@
       var relayActive = false;
       var relayCanvas = document.createElement("canvas");
       var relayCtx = relayCanvas.getContext("2d");
-      var relayWaitingAck = false;
+      var relayInFlight = 0;
       var relayLastSendMs = 0;
       var relayPaceTimer = null;
 
@@ -832,13 +832,13 @@
           if (!isStopped && !isAnyPeerConnected() && !hasHostConfirmedDirectLive) {
             startEmergencyRelayLoop();
           }
-        }, delayMs || 10000);
+        }, delayMs || 6500);
       }
 
       function startEmergencyRelayLoop() {
         if (relayActive || isStopped || isAnyPeerConnected() || hasHostConfirmedDirectLive) return;
         relayActive = true;
-        relayWaitingAck = false;
+        relayInFlight = 0;
         setStatus("외부망 중계 모드 — Wi-Fi를 켜고 같은 공유기에 연결하면 초고화질 직결됩니다", "relay");
 
         // Periodically attempt direct WebRTC upgrade in case user turns on Wi-Fi:
@@ -846,53 +846,67 @@
         relayUpgradeRetryTimer = setInterval(function () {
           if (!relayActive || isStopped || isAnyPeerConnected()) return;
           sendHello();
-        }, 9000);
+        }, 8000);
 
         function pumpNextRelayFrame() {
           if (!relayActive || isStopped || isAnyPeerConnected() || hasHostConfirmedDirectLive) return;
           if (!videoEl || videoEl.readyState < 2) {
-            relayPaceTimer = setTimeout(pumpNextRelayFrame, 60);
+            relayPaceTimer = setTimeout(pumpNextRelayFrame, 50);
             return;
           }
-          if (relayWaitingAck && Date.now() - relayLastSendMs < 360) {
-            relayPaceTimer = setTimeout(pumpNextRelayFrame, 25);
-            return;
+          if (relayInFlight >= 4) {
+            if (Date.now() - relayLastSendMs < 280) {
+              relayPaceTimer = setTimeout(pumpNextRelayFrame, 18);
+              return;
+            }
+            relayInFlight = 1;
           }
           var vw = videoEl.videoWidth || 0;
           var vh = videoEl.videoHeight || 0;
           if (vw <= 0 || vh <= 0) {
-            relayPaceTimer = setTimeout(pumpNextRelayFrame, 60);
+            relayPaceTimer = setTimeout(pumpNextRelayFrame, 50);
             return;
           }
 
-          // Lightweight 960x540 @ 0.60 (~28KB) avoids TCP head-of-line freeze on cellular fallback:
-          var maxDim = 960;
-          var scale = Math.min(1, maxDim / Math.max(vw, vh));
-          var cw = Math.max(2, Math.round(vw * scale));
-          var ch = Math.max(2, Math.round(vh * scale));
+          // Sample native 16:9 center region directly from full-res sensor (4x sharper even when phone is held portrait!):
+          var targetAspect = 16 / 9;
+          var srcAspect = vw / vh;
+          var sx = 0, sy = 0, sw = vw, sh = vh;
+          if (srcAspect > targetAspect) {
+            sw = Math.round(vh * targetAspect);
+            sx = Math.round((vw - sw) / 2);
+          } else if (srcAspect < targetAspect) {
+            sh = Math.round(vw / targetAspect);
+            sy = Math.round((vh - sh) / 2);
+          }
+
+          var maxW = 1280;
+          var scale = Math.min(1, maxW / sw);
+          var cw = Math.max(2, Math.round(sw * scale));
+          var ch = Math.max(2, Math.round(sh * scale));
           if (relayCanvas.width !== cw || relayCanvas.height !== ch) {
             relayCanvas.width = cw;
             relayCanvas.height = ch;
           }
 
           try {
-            relayCtx.drawImage(videoEl, 0, 0, cw, ch);
+            relayCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, cw, ch);
             relayCanvas.toBlob(function (blob) {
               if (!blob || !relayActive || isStopped || isAnyPeerConnected()) return;
               blob.arrayBuffer().then(function (ab) {
                 if (relayActive && !isStopped && !isAnyPeerConnected()) {
                   if (publishBinaryFrame(new Uint8Array(ab))) {
-                    relayWaitingAck = true;
+                    relayInFlight += 1;
                     relayLastSendMs = Date.now();
                   }
-                  relayPaceTimer = setTimeout(pumpNextRelayFrame, 65);
+                  relayPaceTimer = setTimeout(pumpNextRelayFrame, 42);
                 }
               }).catch(function () {
-                relayPaceTimer = setTimeout(pumpNextRelayFrame, 75);
+                relayPaceTimer = setTimeout(pumpNextRelayFrame, 60);
               });
-            }, "image/jpeg", 0.60);
+            }, "image/jpeg", 0.70);
           } catch (e) {
-            relayPaceTimer = setTimeout(pumpNextRelayFrame, 75);
+            relayPaceTimer = setTimeout(pumpNextRelayFrame, 60);
           }
         }
 
@@ -901,7 +915,7 @@
 
       function stopEmergencyRelayLoop() {
         relayActive = false;
-        relayWaitingAck = false;
+        relayInFlight = 0;
         if (relayPaceTimer) {
           clearTimeout(relayPaceTimer);
           relayPaceTimer = null;
@@ -1086,7 +1100,7 @@
             if (!isAnyPeerConnected()) {
               setStatus("하드웨어 H.264 초고화질 직결 연결 중...", "pending");
             }
-            scheduleFallbackWatchdog(10000);
+            scheduleFallbackWatchdog(6500);
             if (!msg.protocolVersion || Number(msg.protocolVersion) < 4) {
               await startDirectPeerForViewer("main-preview", "output");
             }
@@ -1100,7 +1114,7 @@
           var joinId = msg.targetPeerId || "main-preview";
           var joinRole = msg.role === "preview" ? "preview" : "output";
           if (!isAnyPeerConnected()) {
-            scheduleFallbackWatchdog(10000);
+            scheduleFallbackWatchdog(6500);
           }
           await startDirectPeerForViewer(joinId, joinRole);
           return;
@@ -1162,7 +1176,7 @@
         }
 
         if (msg.type === "relay-ack") {
-          relayWaitingAck = false;
+          if (relayInFlight > 0) relayInFlight -= 1;
           return;
         }
 
